@@ -38,7 +38,7 @@ tar xzf sources.tar.gz -C sources
 
 cd repo
 uv sync --extra zarrs --extra cloud
-uv run python -c "import zarr, zarrs, duckdb, polars, icechunk, gcsfs, s3fs, obstore; print('environment OK')"
+uv run --extra zarrs --extra cloud python -c "import zarr, zarrs, duckdb, polars, icechunk, gcsfs, s3fs, obstore; print('environment OK')"
 cat <<MSG
 
 Setup done. Next:

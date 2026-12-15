@@ -22,6 +22,11 @@ cd "$(dirname "$0")/.."
 # fresh login shell may not have on PATH yet
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 command -v uv >/dev/null || { echo "uv not found: run cloud/setup_instance.sh first" >&2; exit 1; }
+# Always run with the optional extras: a plain `uv sync` elsewhere drops
+# gcsfs/s3fs/obstore/zarrs, and `uv run --extra ...` puts them back.
+UVR=(uv run --extra zarrs --extra cloud)
+"${UVR[@]}" python -c "import gcsfs, s3fs, obstore, zarrs, icechunk" \
+  || { echo "cloud dependencies missing and could not be installed (see above)" >&2; exit 1; }
 BUCKET_URI=${BUCKET_URI:?set BUCKET_URI}; BUCKET_URI=${BUCKET_URI%/}
 export VECOLI_OUT=${VECOLI_OUT:?set VECOLI_OUT to the extracted sources directory}
 PHASES=${PHASES:-"probe write compact build read"}
@@ -33,18 +38,18 @@ WRITE_EMITTERS=${WRITE_EMITTERS:-"parquet zarr-sharded zarr-compact-zip zarr-com
 BUILD_ARGS=${BUILD_ARGS:-"--variants 2 --seeds 2 --gens 4"}
 mkdir -p "$STAGING_DIR"
 
-ENV_JSON=$(uv run python cloud/collect_env.py --bucket "$BUCKET_URI" --print-id)
+ENV_JSON=$("${UVR[@]}" python cloud/collect_env.py --bucket "$BUCKET_URI" --print-id)
 RUN_ID=${RUN_ID:-$ENV_JSON}
 OUT=results/cloud/$RUN_ID
 mkdir -p "$OUT/logs"
-uv run python cloud/collect_env.py --bucket "$BUCKET_URI" --phases "$PHASES" > "$OUT/run.json"
+"${UVR[@]}" python cloud/collect_env.py --bucket "$BUCKET_URI" --phases "$PHASES" > "$OUT/run.json"
 RUN_URI=$BUCKET_URI/runs/$RUN_ID
 DATASETS_URI=${DATASETS_URI:-$RUN_URI/datasets}
 echo "run $RUN_ID -> $OUT ; bucket objects under $RUN_URI"
 
 has() { [[ " $PHASES " == *" $1 "* ]]; }
 log() { echo "[$(date -u +%H:%M:%S)] $*" | tee -a "$OUT/logs/progress.log"; }
-py() { uv run python -W ignore "$@"; }
+py() { "${UVR[@]}" python -W ignore "$@"; }
 
 if has probe; then
   log "probe: bucket throughput / latency"
@@ -108,7 +113,7 @@ fi
 
 log "summarize"
 py scripts/summarize.py --dir "$OUT" > "$OUT/summary.md" 2>> "$OUT/logs/summarize.log"
-uv run python cloud/collect_env.py --bucket "$BUCKET_URI" --phases "$PHASES" --finish "$OUT/run.json" >/dev/null
+"${UVR[@]}" python cloud/collect_env.py --bucket "$BUCKET_URI" --phases "$PHASES" --finish "$OUT/run.json" >/dev/null
 tar czf "results/cloud/$RUN_ID.tar.gz" -C results/cloud "$RUN_ID"
 py -c "import sys; from bench import fsutil; fsutil.put(sys.argv[1], sys.argv[2])" \
    "results/cloud/$RUN_ID.tar.gz" "$BUCKET_URI/results/$RUN_ID.tar.gz" || log "tarball upload FAILED"
