@@ -96,10 +96,10 @@ if has read; then
   log "read: 11 access patterns x 8 engine/format combos"
   py scripts/run_read.py --root "$DATASETS_URI" --combos "$COMBOS" --reps "$READ_REPS" --timeout 1800 \
      --results "$OUT/read.jsonl" > "$OUT/logs/read.log" 2>&1 || log "read FAILED (see logs/read.log)"
-  log "read: same zarr reads through fsspec (gcsfs/s3fs) instead of obstore"
-  BENCH_REMOTE_IO=fsspec py scripts/run_read.py --root "$DATASETS_URI" --reps "$READ_REPS" --timeout 1800 \
-     --combos zarr:zarr-sharded,zarr:zarr-compact-zip --results "$OUT/read_fsspec.jsonl" \
-     > "$OUT/logs/read_fsspec.log" 2>&1 || log "read_fsspec FAILED (see logs/read_fsspec.log)"
+  log "read: same zarr reads through obstore instead of fsspec"
+  BENCH_REMOTE_IO=obstore py scripts/run_read.py --root "$DATASETS_URI" --reps "$READ_REPS" --timeout 1800 \
+     --combos zarr:zarr-sharded,zarr:zarr-compact-zip --results "$OUT/read_obstore.jsonl" \
+     > "$OUT/logs/read_obstore.log" 2>&1 || log "read_obstore FAILED (see logs/read_obstore.log)"
 fi
 
 if has scale; then

@@ -3,6 +3,7 @@
     uv run python scripts/run_read.py [--queries q1,q2] [--combos duckdb:parquet,...] [--reps 3]
 """
 import argparse
+import os
 import subprocess
 import sys
 
@@ -33,6 +34,13 @@ if __name__ == "__main__":
         for c in args.combos.split(","):
             p = c.split(":")
             combos.append((p[0], p[1], p[2] if len(p) > 2 else "zarrs"))
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from bench import fsutil
+
+    missing = sorted({fmt for _, fmt, _ in combos if not fsutil.exists(fsutil.join(args.root, fmt))})
+    if missing:  # e.g. a format left out of the build: skip instead of recording empty results
+        print("skipping formats not found under", args.root, ":", ", ".join(missing), flush=True)
+        combos = [c for c in combos if c[1] not in missing]
     for q in args.queries.split(","):
         for engine, fmt, pipe in combos:
             cmd = [sys.executable, "-W", "ignore", "-m", "bench.read_bench", "--engine", engine, "--fmt", fmt,

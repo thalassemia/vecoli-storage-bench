@@ -131,9 +131,17 @@ def cloud_summary():
         print("\n## Datasets\n\n```\n" + open(f"{R}/datasets.json").read().strip() + "\n```")
     sections = [("Bucket probe", probe_summary), ("Write (one cell to the bucket)", write_summary),
                 ("Compaction (bucket -> bucket)", compact_summary), ("Read", read_summary),
-                ("Read via fsspec (obstore is the default above)", lambda: read_summary("read_fsspec")),
+                ("Read via obstore (fsspec is the default above)", lambda: read_summary("read_obstore")),
+                ("Read via fsspec (older runs: obstore was the default above)", lambda: read_summary("read_fsspec")),
                 ("Read, scaled to 128 cells", lambda: read_summary("read_scaled"))]
+    files = {"Bucket probe": "probe", "Write (one cell to the bucket)": "write",
+             "Compaction (bucket -> bucket)": "compact", "Read": "read",
+             "Read via obstore (fsspec is the default above)": "read_obstore",
+             "Read via fsspec (older runs: obstore was the default above)": "read_fsspec",
+             "Read, scaled to 128 cells": "read_scaled"}
     for title, fn in sections:
+        if not os.path.exists(f"{R}/{files[title]}.jsonl"):
+            continue  # phase not run
         print(f"\n## {title}\n")
         try:
             fn()

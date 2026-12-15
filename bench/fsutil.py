@@ -113,14 +113,12 @@ def put_tree(local_dir: str, remote: str) -> int:
 
 
 def remote_io() -> str:
-    """Remote I/O backend for reads: "obstore" (Rust object_store; default when
-    installed) or "fsspec" (gcsfs/s3fs). Override with BENCH_REMOTE_IO."""
-    want = os.environ.get("BENCH_REMOTE_IO")
-    if want:
-        return want
-    import importlib.util
-
-    return "obstore" if importlib.util.find_spec("obstore") else "fsspec"
+    """Remote I/O backend for reads: "fsspec" (gcsfs/s3fs; default) or "obstore"
+    (Rust object_store). Override with BENCH_REMOTE_IO. On real GCS
+    (n4d-standard-16, US multi-region bucket) fsspec matched or beat obstore
+    on 8 of 11 zip queries (sum of medians 9.1 vs 10.5 s); obstore only won
+    on an S3 mock."""
+    return os.environ.get("BENCH_REMOTE_IO", "fsspec")
 
 
 _OBSTORES: dict = {}
