@@ -29,12 +29,12 @@ UVR=(uv run --extra zarrs --extra cloud)
   || { echo "cloud dependencies missing and could not be installed (see above)" >&2; exit 1; }
 BUCKET_URI=${BUCKET_URI:?set BUCKET_URI}; BUCKET_URI=${BUCKET_URI%/}
 export VECOLI_OUT=${VECOLI_OUT:?set VECOLI_OUT to the extracted sources directory}
-PHASES=${PHASES:-"probe write compact build read"}
+PHASES=${PHASES:-"probe write build read scale"}
 REPS=${REPS:-2}; READ_REPS=${READ_REPS:-3}
 export STAGING_DIR=${STAGING_DIR:-/tmp/vecoli_staging}
 export RUST_LOG=${RUST_LOG:-error}
 PROBE_MB=${PROBE_MB:-1024}
-WRITE_EMITTERS=${WRITE_EMITTERS:-"parquet zarr-sharded zarr-compact-zip zarr-compact-icechunk zarr-compact-icechunk-native zarr-compact-dir"}
+WRITE_EMITTERS=${WRITE_EMITTERS:-"parquet zarr-compact-zip"}
 BUILD_ARGS=${BUILD_ARGS:-"--variants 2 --seeds 2 --gens 4"}
 mkdir -p "$STAGING_DIR"
 
@@ -86,28 +86,28 @@ fi
 if has build && [[ "$DATASETS_URI" == "$RUN_URI/datasets" ]]; then
   log "build: experiment ($BUILD_ARGS) in 5 formats"
   py -m bench.build_datasets $BUILD_ARGS --out "$DATASETS_URI" --staging-dir "$STAGING_DIR" \
-     --formats parquet,zarr-sharded,zarr-compact-zip,zarr-compact-icechunk,zarr-compact-icechunk-native >> "$OUT/logs/build.log" 2>&1 \
+     --formats parquet,zarr-compact-zip >> "$OUT/logs/build.log" 2>&1 \
      || log "build FAILED (see logs/build.log)"
   py cloud/find_cells.py "$DATASETS_URI" --summary > "$OUT/datasets.json" 2>> "$OUT/logs/build.log"
 fi
 
-COMBOS=duckdb:parquet,polars:parquet,zarr:zarr-sharded,zarr:zarr-compact-zip,zarr:zarr-compact-icechunk,zarr:zarr-compact-icechunk-native,xarray:zarr-compact-zip,xarray:zarr-compact-icechunk
+COMBOS=duckdb:parquet,polars:parquet,zarr:zarr-compact-zip,xarray:zarr-compact-zip
 if has read; then
   log "read: 11 access patterns x 8 engine/format combos"
   py scripts/run_read.py --root "$DATASETS_URI" --combos "$COMBOS" --reps "$READ_REPS" --timeout 1800 \
      --results "$OUT/read.jsonl" > "$OUT/logs/read.log" 2>&1 || log "read FAILED (see logs/read.log)"
   log "read: same zarr reads through obstore instead of fsspec"
   BENCH_REMOTE_IO=obstore py scripts/run_read.py --root "$DATASETS_URI" --reps "$READ_REPS" --timeout 1800 \
-     --combos zarr:zarr-sharded,zarr:zarr-compact-zip --results "$OUT/read_obstore.jsonl" \
+     --combos zarr:zarr-compact-zip --results "$OUT/read_obstore.jsonl" \
      > "$OUT/logs/read_obstore.log" 2>&1 || log "read_obstore FAILED (see logs/read_obstore.log)"
 fi
 
 if has scale; then
   log "scale: server-side copies to 128 cells, then read"
   py cloud/scale_dataset.py --src "$DATASETS_URI" --dst "$RUN_URI/datasets_scaled" --variants 16 \
-     --formats parquet,zarr-compact-zip,zarr-compact-icechunk >> "$OUT/logs/scale.log" 2>&1
+     --formats parquet,zarr-compact-zip >> "$OUT/logs/scale.log" 2>&1
   py scripts/run_read.py --root "$RUN_URI/datasets_scaled" --reps 2 --timeout 3600 \
-     --combos duckdb:parquet,polars:parquet,zarr:zarr-compact-zip,zarr:zarr-compact-icechunk,xarray:zarr-compact-zip \
+     --combos duckdb:parquet,polars:parquet,zarr:zarr-compact-zip,xarray:zarr-compact-zip \
      --results "$OUT/read_scaled.jsonl" > "$OUT/logs/read_scaled.log" 2>&1 || log "scale read FAILED"
 fi
 
