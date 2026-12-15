@@ -1,0 +1,14 @@
+{
+ "build_timings.json": {
+  "bytes": 74,
+  "objects": 1
+ },
+ "parquet": {
+  "bytes": 7779658800,
+  "objects": 152
+ },
+ "zarr-compact-zip": {
+  "bytes": 7785711096,
+  "objects": 16
+ }
+}

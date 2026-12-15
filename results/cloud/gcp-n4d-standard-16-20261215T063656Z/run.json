@@ -1,0 +1,52 @@
+{
+ "schema": "vecoli-storage-bench/cloud-run/v1",
+ "started_utc": "2026-12-15T06:36:56.185797+00:00",
+ "bucket_uri": "gs://vecoli-storage-bench/test",
+ "bucket_location": "US",
+ "phases": [
+  "probe",
+  "write",
+  "compact",
+  "build",
+  "read"
+ ],
+ "provider": "gcp",
+ "instance_type": "n4d-standard-16",
+ "zone": "us-west1-c",
+ "region": "us-west1",
+ "cpu_platform": "AMD Turin",
+ "disks": [
+  {
+   "deviceName": "storage-bench",
+   "index": 0,
+   "interface": "NVME",
+   "mode": "READ_WRITE",
+   "nvmeNamespaceIdentifier": 7071384221042701693,
+   "type": "HYPERDISK-BALANCED"
+  }
+ ],
+ "vcpus": 16,
+ "mem_gb": 62.8,
+ "staging_dir": "/tmp/vecoli_staging",
+ "staging_free_gb": 31.4,
+ "os": "Linux-6.12.121+deb13-cloud-amd64-x86_64-with-glibc2.41",
+ "python": "3.12.16",
+ "repo_commit": "3795fec",
+ "versions": {
+  "numpy": "2.2.6",
+  "duckdb": "2.0.1",
+  "polars": "2.2.0",
+  "pyarrow": "23.0.1",
+  "zarr": "3.4.2",
+  "zarrs": "0.2.3",
+  "xarray": "2026.12.0",
+  "dask": "2026.11.0",
+  "icechunk": "2.4.2",
+  "fsspec": "2026.9.0",
+  "gcsfs": "2026.12.0",
+  "s3fs": "2026.9.0",
+  "numcodecs": "0.17.1"
+ },
+ "env": {},
+ "finished_utc": "2026-12-15T06:56:24.290934+00:00"
+}

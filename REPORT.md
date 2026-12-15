@@ -75,6 +75,23 @@ the current ParquetEmitter now, and confirm bucket latency with `cloud/`.
   latency must come from the real-cloud run; the request count per read is now
   the same as for a dir store (1 metadata GET + data GETs).
 
+## Cloud results (GCP, one run, 16 cells)
+n4d-standard-16 (us-west1-c), US multi-region bucket, commit `3795fec`;
+only parquet + zarr-compact-zip built (other Zarr writes ~10x slower).
+-> `results/cloud/gcp-n4d-standard-16-20261215T063656Z/`
+- Writes: Parquet emitter 9.7 s writer/cell, 3.1 ms/step main thread, stalls
+  up to 1 s; zip (local staging + compaction + one PUT) 3.3 s writer,
+  1.5 ms/step, 0.1 s stalls, +5.5-7.7 s compaction at cell end. Uncompacted
+  Zarr straight to the bucket: 143 s/cell (1,137 objects, 158 ms PUT p50).
+- Reads (median): Polars 2.2 fastest on 9/11; zip 1.1-1.7x behind on most
+  (2.8x on tf_slice), ahead on monomer_mean and ragged_len, beats DuckDB on
+  9/11 (all_scalars 0.68 vs 8.72 s), least memory on most queries.
+- Zarr's local lead was Rust decoding (zarrs); bucket reads use Python
+  decoding. tf_slice: 6.7 GB uncompressed / 36 MB stored -> ~5 KB chunks.
+- fsspec beat obstore on 8/11 zip queries -> fsspec is the default again.
+- Next: same-region bucket, `scale` phase (128 cells),
+  `ZARR_ASYNC__CONCURRENCY=64`, compressed-size-aware chunking.
+
 ## Reads (128 cells, 57 GB/format)
 - Zarr is 2.9-16.8x faster than DuckDB on wide-vector, ragged and
   point-in-time queries and uses 3-30x less memory; level on scalar time series.
@@ -99,9 +116,9 @@ the current ParquetEmitter now, and confirm bucket latency with `cloud/`.
 `cloud/` runs every phase (probe, write, compact, build, read, optional
 128-cell scale) against `gs://` or `s3://` from a GCE/EC2 VM and produces
 `results/cloud/<run>.tar.gz` with `summary.md` + JSONL. Tested end to end
-against an S3 mock (moto); not yet against real GCS/S3. Remote reads use
-obstore by default (`BENCH_REMOTE_IO=fsspec` to compare; the runner does a
-fsspec pass too). See `cloud/README.md`.
+against an S3 mock (moto) and once on GCP (above). Remote reads use
+fsspec by default (`BENCH_REMOTE_IO=obstore` to compare; the runner does an
+obstore pass too). See `cloud/README.md`.
 
 Caveats: local SSD only so far, single machine (M4, 16 GB), page-cache
 "cold" runs approximate (no root `purge`), 128-cell set built from APFS clones

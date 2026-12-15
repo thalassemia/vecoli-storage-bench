@@ -1,0 +1,7 @@
+[06:36:57] probe: bucket throughput / latency
+[06:38:04] write: emitters writing one real cell to the bucket
+[06:42:11] compact: bucket staging -> bucket compacted
+[06:45:51] build: experiment (--variants 2 --seeds 2 --gens 4) in 5 formats
+[06:51:48] read: 11 access patterns x 8 engine/format combos
+[06:55:34] read: same zarr reads through fsspec (gcsfs/s3fs) instead of obstore
+[06:56:24] summarize

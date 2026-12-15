@@ -1,0 +1,68 @@
+scalar_ts zarr zarr-sharded zarrs -> h/vecoli-bench/repo/bench/queries.py", line 138, in q_scalar_ts
+    out = stack_cells(cells, arrs)
+          ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/seancheah/vecoli-bench/repo/bench/queries.py", line 121, in stack_cells
+    out = {k: np.concatenate([a[k] for a in arrays]) for k in arrays[0]}
+       
+scalar_ts zarr zarr-compact-zip zarrs -> {"engine": "zarr", "fmt": "zarr-compact-zip", "pipeline": "default", "query": "scalar_ts", "cold": true, "storage": "gs", "remote_io": "fsspec", "times": [0.739771586999268, 0.4831285750005918, 0.4862456310002017], "first_s": 0.739771586999268, "best_s": 0.4831285750005918, "median_s": 0.48624563100
+doubling_time zarr zarr-sharded zarrs -> {"engine": "zarr", "fmt": "zarr-sharded", "pipeline": "default", "query": "doubling_time", "cold": true, "storage": "gs", "remote_io": "fsspec", "times": [0.27613842299979297, 0.04077952799980267, 0.0405340810002599], "first_s": 0.27613842299979297, "best_s": 0.0405340810002599, "median_s": 0.040779
+doubling_time zarr zarr-compact-zip zarrs -> {"engine": "zarr", "fmt": "zarr-compact-zip", "pipeline": "default", "query": "doubling_time", "cold": true, "storage": "gs", "remote_io": "fsspec", "times": [0.663684495999405, 2.2731840709993776, 0.47994288699919707], "first_s": 0.663684495999405, "best_s": 0.47994288699919707, "median_s": 0.66368
+bulk_idx zarr zarr-sharded zarrs -> ah/vecoli-bench/repo/bench/queries.py", line 176, in q_bulk_idx
+    out = stack_cells(cells, arrs)
+          ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/seancheah/vecoli-bench/repo/bench/queries.py", line 121, in stack_cells
+    out = {k: np.concatenate([a[k] for a in arrays]) for k in arrays[0]}
+       
+bulk_idx zarr zarr-compact-zip zarrs -> {"engine": "zarr", "fmt": "zarr-compact-zip", "pipeline": "default", "query": "bulk_idx", "cold": true, "storage": "gs", "remote_io": "fsspec", "times": [1.215050085999792, 0.8214454239996485, 0.9126845519995186], "first_s": 1.215050085999792, "best_s": 0.8214454239996485, "median_s": 0.912684551999
+monomer_mean zarr zarr-sharded zarrs -> epo/bench/queries.py", line 220, in q_monomer_mean
+    m = np.stack([sums[v] / counts[v] for v in sorted(sums)])
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/seancheah/vecoli-bench/repo/.venv/lib/python3.12/site-packages/numpy/_core/shape_base.py", line 456, in stack
+ 
+monomer_mean zarr zarr-compact-zip zarrs -> {"engine": "zarr", "fmt": "zarr-compact-zip", "pipeline": "default", "query": "monomer_mean", "cold": true, "storage": "gs", "remote_io": "fsspec", "times": [1.0391753950007114, 0.7033992659999058, 0.709828330000164], "first_s": 1.0391753950007114, "best_s": 0.7033992659999058, "median_s": 0.7098283
+single_cell zarr zarr-sharded zarrs -> cheah/vecoli-bench/repo/bench/read_bench.py", line 84, in <module>
+    main()
+  File "/home/seancheah/vecoli-bench/repo/bench/read_bench.py", line 68, in main
+    fp = QUERIES[args.query](ctx)
+         ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/seancheah/vecoli-bench/repo/bench/queries.py", line 249, in
+single_cell zarr zarr-compact-zip zarrs -> {"engine": "zarr", "fmt": "zarr-compact-zip", "pipeline": "default", "query": "single_cell", "cold": true, "storage": "gs", "remote_io": "fsspec", "times": [1.0569619230000171, 0.7578431709998767, 0.7001359599998978], "first_s": 1.0569619230000171, "best_s": 0.7001359599998978, "median_s": 0.7578431
+filter_gen zarr zarr-sharded zarrs -> {"engine": "zarr", "fmt": "zarr-sharded", "pipeline": "default", "query": "filter_gen", "cold": true, "storage": "gs", "remote_io": "fsspec", "times": [0.28241923299992777, 0.04849383099917759, 0.04215032499996596], "first_s": 0.28241923299992777, "best_s": 0.04215032499996596, "median_s": 0.0484938
+filter_gen zarr zarr-compact-zip zarrs -> {"engine": "zarr", "fmt": "zarr-compact-zip", "pipeline": "default", "query": "filter_gen", "cold": true, "storage": "gs", "remote_io": "fsspec", "times": [0.5292263789997378, 0.21474399199996697, 0.2505945259999862], "first_s": 0.5292263789997378, "best_s": 0.21474399199996697, "median_s": 0.250594
+tf_slice zarr zarr-sharded zarrs -> ah/vecoli-bench/repo/bench/queries.py", line 290, in q_tf_slice
+    out = stack_cells(cells, arrs)
+          ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/seancheah/vecoli-bench/repo/bench/queries.py", line 121, in stack_cells
+    out = {k: np.concatenate([a[k] for a in arrays]) for k in arrays[0]}
+       
+tf_slice zarr zarr-compact-zip zarrs -> {"engine": "zarr", "fmt": "zarr-compact-zip", "pipeline": "default", "query": "tf_slice", "cold": true, "storage": "gs", "remote_io": "fsspec", "times": [3.3371720509994702, 3.2069020149992866, 3.216280939999706], "first_s": 3.3371720509994702, "best_s": 3.2069020149992866, "median_s": 3.21628093999
+ragged_len zarr zarr-sharded zarrs -> /vecoli-bench/repo/bench/queries.py", line 307, in q_ragged_len
+    out = stack_cells(cells, arrs)
+          ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/seancheah/vecoli-bench/repo/bench/queries.py", line 121, in stack_cells
+    out = {k: np.concatenate([a[k] for a in arrays]) for k in arrays[0]}
+       
+ragged_len zarr zarr-compact-zip zarrs -> {"engine": "zarr", "fmt": "zarr-compact-zip", "pipeline": "default", "query": "ragged_len", "cold": true, "storage": "gs", "remote_io": "fsspec", "times": [0.6867347550005434, 0.34955843099942285, 0.45684704999985115], "first_s": 0.6867347550005434, "best_s": 0.34955843099942285, "median_s": 0.45684
+all_scalars zarr zarr-sharded zarrs -> vecoli-bench/repo/bench/queries.py", line 324, in q_all_scalars
+    out = stack_cells(cells, arrs)
+          ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/seancheah/vecoli-bench/repo/bench/queries.py", line 121, in stack_cells
+    out = {k: np.concatenate([a[k] for a in arrays]) for k in arrays[0]}
+       
+all_scalars zarr zarr-compact-zip zarrs -> {"engine": "zarr", "fmt": "zarr-compact-zip", "pipeline": "default", "query": "all_scalars", "cold": true, "storage": "gs", "remote_io": "fsspec", "times": [0.8366938420003862, 0.6305931550004971, 0.6772815960002845], "first_s": 0.8366938420003862, "best_s": 0.6305931550004971, "median_s": 0.6772815
+final_bulk zarr zarr-sharded zarrs -> y](ctx)
+         ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/seancheah/vecoli-bench/repo/bench/queries.py", line 352, in q_final_bulk
+    m = np.stack(rows)
+        ^^^^^^^^^^^^^^
+  File "/home/seancheah/vecoli-bench/repo/.venv/lib/python3.12/site-packages/numpy/_core/shape_base.py", line 456, in stack
+ 
+final_bulk zarr zarr-compact-zip zarrs -> {"engine": "zarr", "fmt": "zarr-compact-zip", "pipeline": "default", "query": "final_bulk", "cold": true, "storage": "gs", "remote_io": "fsspec", "times": [1.04625448600018, 0.7338329220001469, 0.6780826570002318], "first_s": 1.04625448600018, "best_s": 0.6780826570002318, "median_s": 0.733832922000
+list_columns zarr zarr-sharded zarrs -> po/bench/read_bench.py", line 84, in <module>
+    main()
+  File "/home/seancheah/vecoli-bench/repo/bench/read_bench.py", line 68, in main
+    fp = QUERIES[args.query](ctx)
+         ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/seancheah/vecoli-bench/repo/bench/queries.py", line 371, in q_list_columns
+    c
+list_columns zarr zarr-compact-zip zarrs -> {"engine": "zarr", "fmt": "zarr-compact-zip", "pipeline": "default", "query": "list_columns", "cold": true, "storage": "gs", "remote_io": "fsspec", "times": [0.47123266700054955, 0.20666264900046372, 0.19691302400042332], "first_s": 0.47123266700054955, "best_s": 0.19691302400042332, "median_s": 0.2
