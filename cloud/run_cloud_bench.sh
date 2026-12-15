@@ -60,7 +60,8 @@ if has compact; then
   STAGE=$RUN_URI/compact_src
   py -m bench.write_bench --emitter zarr-sharded --source 0 --out "$STAGE" --keep \
      --results "$OUT/logs/compact_src_write.jsonl" >> "$OUT/logs/compact.log" 2>&1
-  SRC=$(py cloud/find_cells.py "$STAGE" | head -1)
+  SRC=$(py cloud/find_cells.py "$STAGE/zarr-sharded-t1-s0" | head -1)
+  [[ -n "$SRC" ]] || log "compact: no staging cell found under $STAGE (see logs/compact.log)"
   for rep in $(seq "$REPS"); do for st in zip icechunk dir; do for w in 1 4; do
     py -m bench.compact_bench --src "$SRC" --store "$st" --workers "$w" --out "$RUN_URI/compact_dst" \
        --results "$OUT/compact.jsonl" >> "$OUT/logs/compact.log" 2>&1 || log "compact FAILED $st w=$w"
