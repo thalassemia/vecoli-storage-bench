@@ -1,0 +1,142 @@
+"""Readers for stores written by :mod:`bench.zarr_emitter`.
+
+Three levels:
+
+- :func:`list_cells` — find cell stores, filtering on hive partition values
+  by path alone (the analogue of DuckDB partition pruning; no I/O per cell).
+- :func:`open_cell` — one cell as an ``xarray.Dataset`` (lazy, Dask-backed
+  when ``chunks={}``), ragged fields left as ``<f>.values``/``<f>.lengths``.
+- :func:`open_experiment` — many cells stacked along a ``row`` dimension with
+  ``experiment_id/variant/lineage_seed/generation/agent_id/time`` coordinates:
+  the Xarray equivalent of ``read_stacked_columns`` (long format, no padding,
+  so integer arrays stay integer).
+"""
+
+from __future__ import annotations
+
+import glob
+import os
+import re
+from typing import Iterable, Optional
+
+import numpy as np
+import xarray as xr
+import zarr
+
+PART_RE = re.compile(
+    r"experiment_id=(?P<experiment_id>[^/]+)/variant=(?P<variant>-?\d+)/lineage_seed=(?P<lineage_seed>-?\d+)/"
+    r"generation=(?P<generation>\d+)/agent_id=(?P<agent_id>[^/]+)\.zarr$"
+)
+
+
+def list_cells(out_dir: str, experiment_id: str, **filters) -> list[tuple[str, dict]]:
+    """Return (path, partition) for every cell store matching ``filters``.
+
+    Filter values may be scalars or callables, e.g. ``generation=lambda g: g > 1``.
+    """
+    pattern = os.path.join(out_dir, experiment_id, "history_zarr", "*", "*", "*", "*", "*.zarr")
+    out = []
+    for p in sorted(glob.glob(pattern)):
+        m = PART_RE.search(p)
+        if not m:
+            continue
+        part = m.groupdict()
+        for k in ("variant", "lineage_seed", "generation"):
+            part[k] = int(part[k])
+        ok = True
+        for k, want in filters.items():
+            have = part[k]
+            ok = want(have) if callable(want) else have == want
+            if not ok:
+                break
+        if ok:
+            out.append((p, part))
+    return out
+
+
+def open_cell(path: str, variables: Optional[Iterable[str]] = None, chunks=None) -> xr.Dataset:
+    """Open one cell store. ``chunks={}`` gives Dask arrays on the stored chunks;
+    ``chunks=None`` gives lazily-indexed NumPy-backed arrays (no Dask)."""
+    ds = xr.open_zarr(path, consolidated=True, chunks=chunks, zarr_format=3, decode_times=False,
+                      mask_and_scale=False)
+    if variables is not None:
+        variables = list(variables)
+        keep = set(variables) | {"time"}
+        sel = ds[[v for v in ds.data_vars if v in keep]]
+        if "time" not in sel.coords and "time" in ds.coords:
+            sel = sel.assign_coords(time=ds["time"])
+        ds = sel
+    return ds
+
+
+def open_experiment(cells: list[tuple[str, dict]], variables: list[str], chunks=None) -> xr.Dataset:
+    """Stack the given cells along a ``row`` dimension (long format)."""
+    parts = []
+    for path, part in cells:
+        ds = open_cell(path, variables, chunks=chunks)
+        n = ds.sizes["time"]
+        ds = ds.rename({"time": "row"}) if "time" in ds.dims else ds
+        ds = ds.assign_coords(
+            time=("row", ds["row"].values if "row" in ds.coords else np.arange(n)),
+            **{k: ("row", np.full(n, v)) for k, v in part.items()},
+        )
+        ds = ds.drop_vars("row", errors="ignore")
+        parts.append(ds)
+    return xr.concat(parts, dim="row", data_vars="all", coords="different", compat="equals", join="outer")
+
+
+def read_ragged(group: zarr.Group, name: str, rows: slice = slice(None)) -> list[np.ndarray]:
+    """Return the per-timestep arrays of a ragged field."""
+    lengths = group[name + ".lengths"][:]
+    offs = np.concatenate([[0], np.cumsum(lengths)])
+    start, stop, _ = rows.indices(len(lengths))
+    values = group[name + ".values"][offs[start]:offs[stop]]
+    base = offs[start]
+    return [values[offs[i] - base:offs[i + 1] - base] for i in range(start, stop)]
+
+
+class LazyCell:
+    """Open arrays of one cell store on demand (one small ``zarr.json`` read per
+    array) instead of materialising metadata for all ~350 arrays up front,
+    which costs ~18 ms per cell with ``zarr.open_consolidated``."""
+
+    def __init__(self, path: str):
+        self.path = path
+        self._cache: dict[str, zarr.Array] = {}
+
+    def __getitem__(self, name: str) -> zarr.Array:
+        a = self._cache.get(name)
+        if a is None:
+            a = self._cache[name] = zarr.open_array(os.path.join(self.path, name), mode="r", zarr_format=3)
+        return a
+
+    def __contains__(self, name: str) -> bool:
+        return os.path.exists(os.path.join(self.path, name, "zarr.json"))
+
+
+def _dask_var(arr: zarr.Array):
+    import dask.array as da
+
+    # One Dask task per shard (or per chunk if unsharded): far fewer tasks than
+    # one per inner chunk, and each task still decodes only what it needs.
+    chunks = arr.shards or arr.chunks
+    return da.from_array(arr, chunks=chunks, inline_array=True)
+
+
+def open_experiment_fast(cells: list[tuple[str, dict]], variables: list[str]) -> xr.Dataset:
+    """Same result as :func:`open_experiment`, built directly from the needed
+    arrays (Dask-backed) without ``xr.open_zarr`` parsing every variable."""
+    import dask.array as da
+
+    lazy = [LazyCell(p) for p, _ in cells]
+    times = [c["time"] for c in lazy]
+    n = [t.shape[0] for t in times]
+    coords = {"time": ("row", np.concatenate([t[:] for t in times]))}
+    for k in ("experiment_id", "variant", "lineage_seed", "generation", "agent_id"):
+        coords[k] = ("row", np.repeat([part[k] for _, part in cells], n))
+    data_vars = {}
+    for v in variables:
+        arrs = [c[v] for c in lazy]
+        dims = ["row"] + list(arrs[0].metadata.dimension_names[1:])
+        data_vars[v] = (dims, da.concatenate([_dask_var(a) for a in arrs], axis=0))
+    return xr.Dataset(data_vars, coords=coords)

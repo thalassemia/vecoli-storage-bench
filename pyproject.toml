@@ -1,0 +1,30 @@
+[project]
+name = "vecoli-storage-bench"
+version = "0.1.0"
+description = "Benchmarks of vEcoli simulation output storage: Parquet (DuckDB/Polars) vs Zarr (zarr-python/Xarray/Dask)"
+requires-python = "==3.12.*"
+dependencies = [
+    "numpy==2.2.6",
+    "duckdb==2.0.1",
+    "polars==1.38.1",
+    "pyarrow==23.0.1",
+    "fsspec",
+    "tqdm",
+    "zarr>=3.1",
+    "numcodecs",
+    "xarray",
+    "dask[array]",
+    "psutil",
+    "pandas",
+]
+[project.optional-dependencies]
+zarrs = ["zarrs"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+filterwarnings = ["ignore::UserWarning"]

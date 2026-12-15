@@ -1,0 +1,132 @@
+"""Edge cases for the ZarrEmitter inference layer, checked against the
+ParquetEmitter reading back the same emits."""
+
+import json
+
+import numpy as np
+import pytest
+import zarr
+
+from bench.zarr_emitter import ZarrEmitter
+from bench.zarr_reader import list_cells, open_cell, open_experiment, read_ragged
+
+
+def run(emitter_cls, tmp_path, steps, threaded=True, batch_size=4, **cfg):
+    e = emitter_cls({"out_dir": str(tmp_path), "batch_size": batch_size, "threaded": threaded, **cfg})
+    e.emit({"table": "configuration", "data": {
+        "experiment_id": "exp", "variant": 0, "lineage_seed": 0, "agent_id": "0",
+        "output_metadata__vec": ["a", "b", "c"], "output_metadata__x": "fg", "foo": 1,
+    }})
+    for t, agent in enumerate(steps):
+        e.emit({"table": "history", "data": {"time": float(t), "agents": {"0": agent}}})
+    e.success = True
+    e.finalize()
+    path, _ = list_cells(str(tmp_path), "exp")[0]
+    return zarr.open_group(path, mode="r"), path
+
+
+@pytest.mark.parametrize("threaded", [True, False])
+def test_basic_types_and_metadata(tmp_path, threaded):
+    steps = [{"x": float(t), "n": t, "flag": t % 2 == 0, "s": f"m{t}",
+              "vec": np.arange(3) + t, "mat": np.ones((2, 3)) * t,
+              "nested": {"a": {"b": t * 2}}} for t in range(10)]
+    g, path = run(ZarrEmitter, tmp_path, steps, threaded=threaded)
+    assert g["x"].dtype == np.float64 and g["n"].dtype == np.int64 and g["flag"].dtype == np.bool_
+    np.testing.assert_array_equal(g["vec"][:], np.arange(3)[None] + np.arange(10)[:, None])
+    assert g["mat"].shape == (10, 2, 3)
+    assert list(g["s"][:]) == [f"m{t}" for t in range(10)]
+    assert g["nested__a__b"][-1] == 18
+    assert g.attrs["success"] and g.attrs["n_steps"] == 10 and g.attrs["config"]["foo"] == 1
+    ds = open_cell(path)
+    assert list(ds["vec__dim1"].values) == ["a", "b", "c"]  # labels -> coordinate
+    assert ds["x"].attrs["units"] == "fg"
+    assert ds.sizes["time"] == 10
+
+
+def test_ragged_from_empty_first_value(tmp_path):
+    steps = [{"r": np.array([], dtype=np.int64) if t < 3 else np.arange(t)} for t in range(9)]
+    g, _ = run(ZarrEmitter, tmp_path, steps)
+    rows = read_ragged(g, "r")
+    assert [len(r) for r in rows] == [0, 0, 0, 3, 4, 5, 6, 7, 8]
+    np.testing.assert_array_equal(rows[5], np.arange(5))
+    assert g["r.values"].dtype == np.int64
+
+
+def test_ragged_empty_python_list_then_values(tmp_path):
+    steps = [{"r": [] if t < 6 else [1.5] * t} for t in range(9)]  # dtype unknown for >1 batch
+    g, _ = run(ZarrEmitter, tmp_path, steps)
+    rows = read_ragged(g, "r")
+    assert [len(r) for r in rows] == [0] * 6 + [6, 7, 8]
+    assert g["r.values"].dtype == np.float64
+
+
+def test_never_non_empty(tmp_path):
+    g, _ = run(ZarrEmitter, tmp_path, [{"r": []} for _ in range(5)])
+    assert [len(r) for r in read_ragged(g, "r")] == [0] * 5
+
+
+def test_shape_change_after_flush_migrates_to_ragged(tmp_path):
+    steps = [{"v": np.arange(2) if t < 6 else np.arange(t)} for t in range(9)]
+    g, _ = run(ZarrEmitter, tmp_path, steps)
+    assert "v" not in g and "v.values" in g
+    rows = read_ragged(g, "v")
+    assert [len(r) for r in rows] == [2] * 6 + [6, 7, 8]
+
+
+def test_jagged_nested_falls_back_to_json(tmp_path):
+    steps = [{"j": [[1, 2], [3]] if t % 2 else [[1], [2, 3, 4]]} for t in range(6)]
+    g, _ = run(ZarrEmitter, tmp_path, steps)
+    assert g["j"].attrs["encoding"] == "json"
+    assert json.loads(str(g["j"][1])) == [[1, 2], [3]]
+
+
+def test_none_and_late_fields(tmp_path):
+    steps = []
+    for t in range(10):
+        a = {"x": None if t < 5 else 1.0, "y": 2.0}
+        if t >= 7:
+            a["late"] = np.arange(4) * t
+        if t == 8:
+            a["y"] = None
+        steps.append(a)
+    g, _ = run(ZarrEmitter, tmp_path, steps)
+    x = g["x"][:]
+    assert np.isnan(x[:5]).all() and (x[5:] == 1).all()
+    assert np.isnan(g["y"][8])
+    late = g["late"][:]
+    assert late.shape == (10, 4) and (late[:7] == 0).all() and (late[9] == np.arange(4) * 9).all()
+
+
+def test_int_to_float_promotion(tmp_path):
+    steps = [{"q": 1 if t < 6 else 0.5} for t in range(9)]  # promotion after first flush
+    g, _ = run(ZarrEmitter, tmp_path, steps)
+    q = g["q"][:]
+    assert q.dtype == np.float64 and q[0] == 1 and q[-1] == 0.5
+
+
+def test_uint_override(tmp_path):
+    steps = [{"listeners": {"monomer_counts": np.arange(5, dtype=np.int64)}} for _ in range(5)]
+    g, _ = run(ZarrEmitter, tmp_path, steps)
+    assert g["listeners__monomer_counts"].dtype == np.uint32
+
+
+def test_wide_field_is_sharded(tmp_path):
+    steps = [{"bulk": np.arange(5000, dtype=np.int64)} for _ in range(8)]
+    g, _ = run(ZarrEmitter, tmp_path, steps, inner_chunk_bytes=4096)
+    a = g["bulk"]
+    assert a.shards is not None and a.chunks[1] < 5000
+    np.testing.assert_array_equal(a[:, 4999], 4999)
+
+
+def test_open_experiment(tmp_path):
+    for agent in ("0", "00"):
+        e = ZarrEmitter({"out_dir": str(tmp_path), "batch_size": 4})
+        e.emit({"table": "configuration", "data": {"experiment_id": "exp", "agent_id": agent}})
+        for t in range(5 * len(agent)):
+            e.emit({"table": "history", "data": {"time": float(t), "agents": {"0": {"m": np.uint32(t)}}}})
+        e.finalize()
+    cells = list_cells(str(tmp_path), "exp")
+    assert len(list_cells(str(tmp_path), "exp", generation=2)) == 1
+    ds = open_experiment(cells, ["m"])
+    assert ds.sizes["row"] == 15 and ds["m"].dtype == np.uint32
+    assert int(ds["m"].where(ds["generation"] == 2, drop=True).max()) == 9

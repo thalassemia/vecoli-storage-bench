@@ -1,0 +1,13 @@
+| query | duckdb/parquet | polars/parquet | zarr/zarr-sharded | zarr/zarr-chunked | zarr/zarr-sharded/default | xarray/zarr-sharded |
+| --- | --- | --- | --- | --- | --- | --- |
+| scalar_ts | 0.04 | 0.03 | 0.05 | 0.07 | 0.03 | 0.16 |
+| doubling_time | 0.06 | 0.03 | 0.03 | 0.04 | 0.03 | 0.11 |
+| bulk_idx | 0.67 | 1.83 | 0.27 | 0.74 | 0.16 | 0.66 |
+| monomer_mean | 0.51 | 0.96 | 0.18 | 0.16 | 0.39 | 0.52 |
+| single_cell | 0.56 | 0.35 | 0.16 | 0.19 | 0.31 | 0.35 |
+| filter_gen | 0.02 | 0.01 | 0.04 | 0.03 | 0.02 | 0.15 |
+| tf_slice | 2.61 | 4.84 | 0.91 | 1.42 | 0.94 | 0.81 |
+| ragged_len | 0.09 | 0.11 | 0.04 | 0.04 | 0.03 | 0.12 |
+| all_scalars | 0.15 | 0.38 | 0.96 | 0.95 | 0.68 | 2.19 |
+| final_bulk | 0.67 | 1.06 | 0.05 | 0.10 | 0.08 | 0.23 |
+| list_columns | 0.01 | 0.01 | 0.06 | 0.05 | 0.05 | 0.24 |
