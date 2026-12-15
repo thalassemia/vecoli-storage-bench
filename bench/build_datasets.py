@@ -27,6 +27,7 @@ FORMATS = {
     "parquet": None,
     "zarr-sharded": {"layout": "sharded"},
     "zarr-chunked": {"layout": "chunked"},
+    "zarr-sized": {"layout": "sized"},
     "zarr-compact-zip": {"layout": "sharded", "final_store": "zip"},
     "zarr-compact-icechunk": {"layout": "sharded", "final_store": "icechunk"},
     "zarr-compact-dir": {"layout": "sharded", "final_store": "dir"},

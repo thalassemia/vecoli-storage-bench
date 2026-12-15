@@ -197,3 +197,33 @@ def test_bucket_output(tmp_path, store):
         assert fsutil.du(cells[0][0])[1] == 1
     assert not fsutil.exists(fsutil.join(uri, "exp", "_staging"))
     fsutil.rm(uri)
+
+
+@pytest.mark.parametrize("target", [256, 4096, 10 << 20])
+def test_sized_layout_matches_default(tmp_path, target):
+    """layout="sized": identical data to the default layout, including fields that
+    migrate (int->float, dense->ragged, ragged->JSON) after shards were moved out."""
+    steps = []
+    for t in range(40):
+        steps.append({
+            "x": float(t), "n": t if t < 25 else t + 0.5,             # int -> float at t=25
+            "v": np.arange(3) + t if t < 30 else np.arange(t % 5),     # dense -> ragged at t=30
+            "r": np.arange(t % 4) if t < 33 else [[1, 2], [3]],        # ragged -> JSON at t=33
+            "bulk": np.arange(3000, dtype=np.int64) * (t % 3),
+            "late": None if t < 10 else np.ones(4) * t,
+            "s": f"m{t}",
+        })
+    g_ref, _ = run(ZarrEmitter, tmp_path / "ref", steps)
+    g, path = run(ZarrEmitter, tmp_path / "sized", steps, layout="sized", target_object_bytes=target,
+                  inner_chunk_bytes=2048)
+    names = sorted(g_ref.array_keys())
+    assert sorted(g.array_keys()) == names
+    for name in names:
+        np.testing.assert_array_equal(np.asarray(g[name][:]), np.asarray(g_ref[name][:]), err_msg=name)
+    if target < (1 << 20):
+        return  # tiny targets only exist to force spills before the migrations
+    # realistic target: no more data objects than the per-batch layout
+    import pathlib
+    count = lambda p: sum(1 for f in pathlib.Path(p).rglob("*") if f.is_file() and f.name != "zarr.json")  # noqa
+    ref_path = list_cells(str(tmp_path / "ref"), "exp")[0][0]
+    assert count(path) <= count(ref_path)

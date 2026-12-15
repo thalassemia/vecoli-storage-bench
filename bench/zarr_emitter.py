@@ -120,8 +120,15 @@ class ZarrEmitter:
     - ``batch_size`` (400): emits buffered per flush, also the time-chunk unit
     - ``threaded`` (True): flush in a background thread
     - ``emit_paths``: same meaning as for ParquetEmitter
-    - ``layout`` ("sharded" | "chunked"): sharded = per-batch shards with
-      feature-tiled inner chunks; chunked = one (batch, *full) chunk per batch
+    - ``layout`` ("sharded" | "chunked" | "sized"): sharded = per-batch shards
+      with feature-tiled inner chunks; chunked = one (batch, *full) chunk per
+      batch; sized = each field's shards span as many batches as needed to
+      reach ``target_object_bytes`` *compressed* (estimated per field from
+      its first batch, capped at ``max_shard_batches``). Batches are encoded
+      into an in-memory store and each shard is moved to the real store once
+      complete, so stored objects are large and written exactly once while
+      only compressed bytes wait in memory.
+    - ``target_object_bytes`` (10 MiB), ``max_shard_batches`` (64): see "sized"
     - ``inner_chunk_bytes`` (1 MiB): target uncompressed inner chunk size
     - ``compressor`` ("zstd" | "blosc"), ``clevel`` (3)
     - ``write_workers`` (8): arrays written concurrently per flush
@@ -142,7 +149,12 @@ class ZarrEmitter:
         self.layout = config.get("layout", "sharded")
         self.inner_chunk_bytes = int(config.get("inner_chunk_bytes", 1 << 20))
         self.max_time_chunk_batches = int(config.get("max_time_chunk_batches", 64))
-        clevel = int(config.get("clevel", 3))
+        clevel = self.clevel = int(config.get("clevel", 3))
+        self.target_object_bytes = int(config.get("target_object_bytes", 10 << 20))
+        self.max_shard_batches = int(config.get("max_shard_batches", 64))
+        self.sized = config.get("layout") == "sized"
+        self.buffer_peak_bytes = 0
+        self._spill_meta: dict[str, tuple] = {}
         if config.get("compressor", "zstd") == "blosc":
             self.compressors = [BloscCodec(cname="zstd", clevel=clevel, shuffle="shuffle")]
         else:
@@ -196,7 +208,15 @@ class ZarrEmitter:
             self.store_path = fsutil.join(staging_root, rel)
             fsutil.rm(self.store_path)
         self.store = fsutil.zarr_store(self.store_path) if fsutil.is_uri(self.store_path) else self.store_path
-        self.group = zarr.open_group(self.store, mode="w", zarr_format=3)
+        if self.sized:
+            from zarr.storage import MemoryStore
+
+            fsutil.rm(self.store_path)
+            self.backing = fsutil.zarr_store(self.store_path)
+            self.mem = MemoryStore()
+            self.group = zarr.open_group(self.mem, mode="w", zarr_format=3)
+        else:
+            self.group = zarr.open_group(self.store, mode="w", zarr_format=3)
 
     # ------------------------------------------------------------- inference
     def _infer(self, k: str, v: Any) -> Optional[FieldState]:
@@ -374,9 +394,110 @@ class ZarrEmitter:
         ]
         for fu in futs:
             fu.result()
+        if self.sized:
+            self._spill(start + n)
+
+    # ---- size-targeted shards (layout="sized")
+    @property
+    def _str_batches(self) -> int:
+        """Time chunk of string/JSON arrays, in batches."""
+        return self.max_shard_batches if self.sized else 16
+
+    def _values_chunking(self, vdt: np.dtype, sample: np.ndarray):
+        """(chunks, shards) of a ragged field's flat ``.values`` array."""
+        c = max(1, (1 << 20) // vdt.itemsize)
+        if not self.sized:
+            return (c,), None
+        r = self._est_ratio(sample) if sample.size else 1.0
+        k = int(min(256, max(1, round(self.target_object_bytes * r / (c * vdt.itemsize)))))
+        return (c,), (c * k,)
+
+    def _est_ratio(self, sample) -> float:
+        """Compression ratio of a field estimated from (up to) 64 rows of its first batch."""
+        import numcodecs
+
+        a = np.ascontiguousarray(np.asarray(sample)[:64])
+        if a.nbytes == 0:
+            return 1.0
+        return a.nbytes / max(1, len(numcodecs.Zstd(self.clevel).encode(a)))
+
+    def _sized_chunking(self, shape: tuple[int, ...], itemsize: int, ratio: float = 1.0):
+        b = self.batch_size
+        row = itemsize * math.prod(shape)
+        if not shape or row * b <= self.inner_chunk_bytes:
+            inner = (b,) + shape
+        else:
+            tile = list(shape)
+            for i in range(len(tile)):
+                rest = b * itemsize * math.prod(tile[i + 1:])
+                cap = max(1, self.inner_chunk_bytes // rest)
+                if tile[i] > cap:
+                    tile[i] = cap
+                    break
+            inner = (b,) + tuple(tile)
+        comp_batch = max(1.0, row * b / max(ratio, 1.0))
+        k = int(min(self.max_shard_batches, max(1, round(self.target_object_bytes / comp_batch))))
+        shard = (b * k,) + tuple(math.ceil(s_ / c) * c for s_, c in zip(shape, inner[1:]))
+        return inner, shard
+
+    def _spill(self, rows: int) -> None:
+        """Move completed shards from the in-memory store to the real store."""
+        from zarr.core.sync import sync
+
+        moves = []
+        for name, a in self.group.arrays():
+            meta = self._spill_meta.get(name)
+            if meta is None:
+                unit = (a.shards or a.chunks)[0]
+                is_time = (a.metadata.dimension_names or ("",))[0] == "time"
+                meta = self._spill_meta[name] = [unit, a.ndim, is_time, 0]
+            unit, ndim, is_time, done = meta
+            complete = (rows if is_time else a.shape[0]) // unit
+            for i in range(done, complete):
+                moves.append(f"{name}/c/" + "/".join([str(i)] + ["0"] * (ndim - 1)))
+            meta[3] = max(done, complete)
+        held = sum(len(v) for v in getattr(self.mem, "_store_dict", {}).values())
+        self.buffer_peak_bytes = max(self.buffer_peak_bytes, held)
+        if moves:
+            sync(self._move(self.mem, self.backing, moves))
+
+    @staticmethod
+    async def _move(src, dst, keys) -> None:
+        import asyncio
+
+        from zarr.core.buffer import default_buffer_prototype
+
+        proto = default_buffer_prototype()
+        sem = asyncio.Semaphore(32)
+
+        async def one(k):
+            async with sem:
+                buf = await src.get(k, proto)
+                if buf is not None:
+                    await dst.set(k, buf)
+                    await src.delete(k)
+
+        await asyncio.gather(*(one(k) for k in keys))
+
+    def _unspill(self, *names: str) -> None:
+        """Before a migration rewrites an array, bring its moved shards back."""
+        if not self.sized:
+            return
+        from zarr.core.sync import sync
+
+        async def keys(prefix):
+            return [k async for k in self.backing.list_prefix(prefix)]
+
+        for name in names:
+            ks = sync(keys(f"{name}/c/"))
+            if ks:
+                sync(self._move(self.backing, self.mem, ks))
+            self._spill_meta.pop(name, None)
 
     # ---- chunking policy
-    def _dense_chunking(self, shape: tuple[int, ...], itemsize: int):
+    def _dense_chunking(self, shape: tuple[int, ...], itemsize: int, ratio: float = 1.0):
+        if self.sized:
+            return self._sized_chunking(shape, itemsize, ratio)
         row_bytes = itemsize * math.prod(shape)
         batch_bytes = row_bytes * self.batch_size
         if batch_bytes <= self.inner_chunk_bytes or not shape:
@@ -394,15 +515,16 @@ class ZarrEmitter:
         shard = tuple(math.ceil(s / c) * c for s, c in zip(shape, inner))
         return (self.batch_size,) + tuple(inner), (self.batch_size,) + shard
 
-    def _create_dense(self, name: str, dtype: np.dtype, shape: tuple[int, ...], n_rows: int):
+    def _create_dense(self, name: str, dtype: np.dtype, shape: tuple[int, ...], n_rows: int, sample=None):
         assert self.group is not None
         dims = ["time"] + [f"{name}__dim{i + 1}" for i in range(len(shape))]
         if dtype == _STR:
             return self.group.create_array(
-                name, shape=(n_rows,), chunks=(self.batch_size * 16,), dtype=str,
+                name, shape=(n_rows,), chunks=(self.batch_size * self._str_batches,), dtype=str,
                 fill_value="", dimension_names=dims, overwrite=True,
             )
-        chunks, shards = self._dense_chunking(shape, dtype.itemsize)
+        ratio = self._est_ratio(sample) if (self.sized and sample is not None) else 1.0
+        chunks, shards = self._dense_chunking(shape, dtype.itemsize, ratio)
         return self.group.create_array(
             name, shape=(n_rows,) + shape, chunks=chunks, shards=shards, dtype=dtype,
             fill_value=_fill_value(dtype), compressors=self.compressors,
@@ -417,7 +539,7 @@ class ZarrEmitter:
             if not written[:n].all():
                 buf[:n][~written[:n]] = _fill_value(dtype)
             if not created:
-                arr = self._create_dense(name, dtype, shape, end)
+                arr = self._create_dense(name, dtype, shape, end, sample=buf[:n])
             else:
                 arr = self.group[name]
                 arr.resize((end,) + shape)
@@ -428,13 +550,14 @@ class ZarrEmitter:
             vdt = dtype if dtype is not None else np.dtype(np.float64)
             vals = np.concatenate(parts).astype(vdt, copy=False) if parts else np.empty(0, vdt)
             if not created:
-                lchunks, _ = self._dense_chunking((), 8)
+                lchunks, lshards = self._dense_chunking((), 8)
                 larr = self.group.create_array(
-                    name + ".lengths", shape=(end,), chunks=lchunks, dtype=np.int64,
+                    name + ".lengths", shape=(end,), chunks=lchunks, shards=lshards, dtype=np.int64,
                     fill_value=0, compressors=self.compressors, dimension_names=["time"], overwrite=True,
                 )
+                vch, vsh = self._values_chunking(vdt, vals)
                 varr = self.group.create_array(
-                    name + ".values", shape=(0,), chunks=(max(1, (1 << 20) // vdt.itemsize),),
+                    name + ".values", shape=(0,), chunks=vch, shards=vsh,
                     dtype=vdt, fill_value=_fill_value(vdt), compressors=self.compressors,
                     dimension_names=[f"{name}__flat"], overwrite=True,
                     attributes={"ragged": True, "dtype_inferred": dtype is not None},
@@ -445,9 +568,10 @@ class ZarrEmitter:
                 larr.resize((end,))
                 if dtype is not None and varr.dtype != vdt:
                     # values array was created before a dtype was known
+                    self._unspill(name + ".values")
                     old = varr[:]
                     varr = self.group.create_array(
-                        name + ".values", shape=old.shape, chunks=varr.chunks, dtype=vdt,
+                        name + ".values", shape=old.shape, chunks=varr.chunks, shards=varr.shards, dtype=vdt,
                         fill_value=_fill_value(vdt), compressors=self.compressors,
                         dimension_names=[f"{name}__flat"], overwrite=True,
                         attributes={"ragged": True, "dtype_inferred": True},
@@ -463,7 +587,7 @@ class ZarrEmitter:
             vals = np.array(["" if r is None else r for r in buf[:n]], dtype=_STR)
             if not created:
                 arr = self.group.create_array(
-                    name, shape=(end,), chunks=(self.batch_size * 16,), dtype=str, fill_value="",
+                    name, shape=(end,), chunks=(self.batch_size * self._str_batches,), dtype=str, fill_value="",
                     dimension_names=["time"], overwrite=True, attributes={"encoding": "json"},
                 )
             else:
@@ -473,6 +597,7 @@ class ZarrEmitter:
 
     # ---- migrations (run on writer thread, in order)
     def _rewrite_dense_dtype(self, name: str, dtype: np.dtype) -> None:
+        self._unspill(name)
         old = self.group[name]
         data = old[:]
         attrs = dict(old.attrs)
@@ -481,14 +606,15 @@ class ZarrEmitter:
         arr.attrs.update({**attrs, "promoted_from": str(data.dtype)})
 
     def _migrate_dense(self, name: str, target: str) -> None:
+        self._unspill(name)
         old = self.group[name]
         data = old[:]
         del self.group[name]
         n = data.shape[0]
         if target == RAGGED:
-            lch, _ = self._dense_chunking((), 8)
+            lch, lsh = self._dense_chunking((), 8)
             larr = self.group.create_array(
-                name + ".lengths", shape=(n,), chunks=lch, dtype=np.int64, fill_value=0,
+                name + ".lengths", shape=(n,), chunks=lch, shards=lsh, dtype=np.int64, fill_value=0,
                 compressors=self.compressors, dimension_names=["time"], overwrite=True,
             )
             larr[:] = np.full(n, data.shape[1], dtype=np.int64)
@@ -508,6 +634,7 @@ class ZarrEmitter:
             arr[:] = np.array([_to_json(r) for r in data], dtype=_STR)
 
     def _migrate_ragged_to_json(self, name: str) -> None:
+        self._unspill(name + ".lengths", name + ".values")
         lengths = self.group[name + ".lengths"][:]
         values = self.group[name + ".values"][:]
         del self.group[name + ".lengths"]
@@ -553,7 +680,18 @@ class ZarrEmitter:
             "json_fields": sorted(k for k, f in self.fields.items() if f.kind == JSONK),
             "config": cfg,
         })
-        zarr.consolidate_metadata(self.store)
+        if self.sized:
+            from zarr.core.sync import sync
+
+            zarr.consolidate_metadata(self.mem)
+            self._spill(self.num_emits)
+
+            async def all_keys():
+                return [k async for k in self.mem.list()]
+
+            sync(self._move(self.mem, self.backing, sync(all_keys())))  # remainders + metadata
+        else:
+            zarr.consolidate_metadata(self.store)
         self.write_pool.shutdown(wait=True)
         if self.final_store:
             import time as _time
