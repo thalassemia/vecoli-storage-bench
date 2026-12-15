@@ -142,7 +142,12 @@ class LazyCell:
         # In a bucket every metadata read is a round trip, so read the root
         # once (consolidated metadata for dir/zip, the snapshot for Icechunk)
         # and open arrays from it without further GETs.
-        self._root = zarr.open_group(self.store, mode="r", zarr_format=3) if fsutil.is_uri(path) else None
+        # Bucket directory stores: every metadata read is a round trip, so read
+        # the consolidated root once and open arrays from it. Zip and Icechunk
+        # stores answer key lookups from an in-memory index (central directory /
+        # snapshot), so they use cheap per-key checks like local directories.
+        remote_dir = fsutil.is_uri(path) and not path.endswith((".zip", ".icechunk"))
+        self._root = zarr.open_group(self.store, mode="r", zarr_format=3) if remote_dir else None
         if self._root is not None:
             self._keys = set(self._root.array_keys())
             self._packed_map = dict(self._root.attrs.get("packed_scalars", {}))
@@ -174,12 +179,15 @@ class LazyCell:
         return zarr.open_array(self.store, path=name, mode="r", zarr_format=3)
 
     def _exists(self, name: str) -> bool:
-        if not hasattr(self, "_keys") and not self.path.endswith((".zip", ".icechunk")):
+        if hasattr(self, "_keys"):
+            return name in self._keys
+        if not self.path.endswith((".zip", ".icechunk")):
             return os.path.exists(os.path.join(self.path, name, "zarr.json"))
-        if not hasattr(self, "_keys"):
-            root = zarr.open_group(self.store, mode="r", zarr_format=3)
-            self._keys = set(root.array_keys())
-        return name in self._keys
+        # Listing every array of a zip/Icechunk store costs 6-45 ms per cell
+        # (consolidated-metadata parse + listing); one key lookup is ~0.1 ms.
+        from zarr.core.sync import sync
+
+        return sync(self.store.exists(f"{name}/zarr.json"))
 
     def __contains__(self, name: str) -> bool:
         return name in self.packed_map() or self._exists(name)

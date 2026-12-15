@@ -35,6 +35,8 @@ EMITTERS = {
     "zarr-chunked-zarrs": ("zarr", {"layout": "chunked"}, "zarrs"),
     "zarr-sharded-blosc-zarrs": ("zarr", {"layout": "sharded", "compressor": "blosc"}, "zarrs"),
     "xarray-sharded-zarrs": ("xarray", {"layout": "sharded"}, "zarrs"),
+    "zarr-sized": ("zarr", {"layout": "sized"}, "zarrs"),
+    "zarr-sized-compact-zip": ("zarr", {"layout": "sized", "final_store": "zip"}, "zarrs"),
     "zarr-compact-dir": ("zarr", {"layout": "sharded", "final_store": "dir"}, "zarrs"),
     "zarr-compact-zip": ("zarr", {"layout": "sharded", "final_store": "zip"}, "zarrs"),
     "zarr-compact-icechunk": ("zarr", {"layout": "sharded", "final_store": "icechunk"}, "zarrs"),
@@ -179,6 +181,7 @@ def main():
         "peak_rss_delta_mb": (mem.peak - mem.base) / 1e6,
         "compact_s": getattr(em, "compact_s", 0.0),
         "storage": fsutil.protocol(args.out),
+        "buffer_peak_mb": getattr(em, "buffer_peak_bytes", 0) / 1e6,
     }
     print(json.dumps(res))
     os.makedirs(os.path.dirname(args.results) or ".", exist_ok=True)

@@ -199,12 +199,17 @@ def q_monomer_mean(ctx):
         m = pe.ndlist_to_ndarray(df["avg_monomer_counts"])
         return float(m.sum()), m.shape
     if ctx.engine == "polars":
-        df = ctx.scan().select("variant", MONO).collect()
-        res = []
-        for v, part in df.group_by("variant", maintain_order=False):
-            arr = part[MONO].list.to_array(part[MONO].list.len()[0]).to_numpy()
-            res.append((v[0], arr.mean(axis=0, dtype=np.float64)))
-        m = np.stack([r for _, r in sorted(res, key=lambda x: x[0])])
+        # One lazy plan on the streaming (out-of-core) engine: explode each list
+        # with its element index and average per (variant, index), the same
+        # plan as the DuckDB query. Only the (variants x n) result is collected.
+        df = (ctx.scan().select("variant", MONO)
+              .with_columns(i=pl.int_ranges(pl.col(MONO).list.len(), dtype=pl.UInt32))
+              .explode([MONO, "i"])
+              .group_by("variant", "i").agg(pl.col(MONO).mean())
+              .sort("variant", "i")
+              .group_by("variant", maintain_order=True).agg(pl.col(MONO))
+              .collect(engine="streaming"))
+        m = np.stack(df[MONO].to_list())
         return float(m.sum()), m.shape
     if ctx.engine == "zarr":
         cells, parts = per_cell(ctx, lambda g, p: (p["variant"], g[MONO][:].sum(axis=0, dtype=np.float64), g[MONO].shape[0]))
