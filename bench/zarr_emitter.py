@@ -124,6 +124,12 @@ class ZarrEmitter:
     - ``inner_chunk_bytes`` (1 MiB): target uncompressed inner chunk size
     - ``compressor`` ("zstd" | "blosc"), ``clevel`` (3)
     - ``write_workers`` (8): arrays written concurrently per flush
+    - ``final_store`` (None | "dir" | "zip" | "icechunk"): if set, batches go
+      to a staging store under ``{out}/{experiment}/_staging/`` and
+      ``finalize`` compacts the finished cell into the low-file-count layout
+      of :mod:`bench.zarr_compact` (zip = one file per cell)
+    - ``staging_dir``: put staging stores here instead (e.g. local SSD when
+      the final destination is a bucket)
     """
 
     def __init__(self, config: dict[str, Any]) -> None:
@@ -150,6 +156,9 @@ class ZarrEmitter:
         self.group: Optional[zarr.Group] = None
         self.config_attrs: dict[str, Any] = {}
         self.labels: dict[str, Any] = {}
+        self.final_store = config.get("final_store")
+        self.staging_dir = config.get("staging_dir")
+        self.compact_s = 0.0
 
     # ------------------------------------------------------------------ setup
     def _open_store(self, data: dict[str, Any]) -> None:
@@ -165,6 +174,20 @@ class ZarrEmitter:
         self.partition = {**parts, "agent_id": agent_id}
         rel = os.path.join(*(f"{k}={v}" for k, v in parts.items()), f"agent_id={agent_id}.zarr")
         self.store_path = os.path.join(self.out_uri, exp, "history_zarr", rel)
+        self.final_path = None
+        if self.final_store:
+            from bench.zarr_compact import compacted_path
+
+            self.final_path = compacted_path(self.store_path, self.final_store)
+            for stale in (self.final_path, self.store_path):
+                if os.path.isdir(stale):
+                    import shutil
+
+                    shutil.rmtree(stale)
+                elif os.path.exists(stale):
+                    os.remove(stale)
+            staging_root = self.staging_dir or os.path.join(self.out_uri, exp, "_staging")
+            self.store_path = os.path.join(staging_root, rel)
         self.group = zarr.open_group(self.store_path, mode="w", zarr_format=3)
 
     # ------------------------------------------------------------- inference
@@ -524,6 +547,17 @@ class ZarrEmitter:
         })
         zarr.consolidate_metadata(self.store_path)
         self.write_pool.shutdown(wait=True)
+        if self.final_store:
+            import shutil
+            import time as _time
+
+            from bench.zarr_compact import compact_cell
+
+            t = _time.perf_counter()
+            compact_cell(self.store_path, self.final_path, store=self.final_store, batch_size=self.batch_size,
+                         inner_chunk_bytes=self.inner_chunk_bytes)
+            shutil.rmtree(self.store_path)
+            self.compact_s = _time.perf_counter() - t
         if self.threaded:
             self.executor.shutdown(wait=True)
 

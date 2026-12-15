@@ -350,7 +350,7 @@ def q_list_columns(ctx):
         return float(len(cols)), len(cols)
     cells = ctx.cells()
     if ctx.engine == "zarr":
-        cols = list(zarr.open_consolidated(cells[0][0], mode="r", zarr_format=3).array_keys())
+        cols = LazyCell(cells[0][0]).names()
         return float(len(cols)), len(cols)
     from bench.zarr_reader import open_cell
 

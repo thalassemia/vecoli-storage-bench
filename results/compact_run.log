@@ -1,0 +1,96 @@
+  [2m2026-12-15T00:56:10.655903Z[0m [33m WARN[0m [1;33micechunk_arrow_object_store[0m[33m: [33mThe LocalFileSystem storage is not safe for concurrent commits. If more than one thread/process will attempt to commit at the same time, prefer using object stores.[0m
+    [2;3mat[0m icechunk-arrow-object-store/src/lib.rs:385
+
+  [2m2026-12-15T00:56:10.668806Z[0m [33m WARN[0m [1;33micechunk_storage::readback[0m[33m: [33mconditional PUT is enabled but `unsafe_use_metadata` is disabled — lost-response recovery for conditional writes requires user metadata to stamp write-ids; without it, transient PUT failures may surface as spurious conflicts even when the write actually landed. See icechunk_storage::Settings::unsafe_use_metadata.[0m
+    [2;3mat[0m icechunk-storage/src/readback.rs:31
+
+  [2m2026-12-15T00:56:15.839306Z[0m [33m WARN[0m [1;33micechunk_arrow_object_store[0m[33m: [33mThe LocalFileSystem storage is not safe for concurrent commits. If more than one thread/process will attempt to commit at the same time, prefer using object stores.[0m
+    [2;3mat[0m icechunk-arrow-object-store/src/lib.rs:385
+
+  [2m2026-12-15T00:56:15.840251Z[0m [33m WARN[0m [1;33micechunk_storage::readback[0m[33m: [33mconditional PUT is enabled but `unsafe_use_metadata` is disabled — lost-response recovery for conditional writes requires user metadata to stamp write-ids; without it, transient PUT failures may surface as spurious conflicts even when the write actually landed. See icechunk_storage::Settings::unsafe_use_metadata.[0m
+    [2;3mat[0m icechunk-storage/src/readback.rs:31
+
+  [2m2026-12-15T00:56:41.350608Z[0m [33m WARN[0m [1;33micechunk_arrow_object_store[0m[33m: [33mThe LocalFileSystem storage is not safe for concurrent commits. If more than one thread/process will attempt to commit at the same time, prefer using object stores.[0m
+    [2;3mat[0m icechunk-arrow-object-store/src/lib.rs:385
+
+  [2m2026-12-15T00:56:41.363900Z[0m [33m WARN[0m [1;33micechunk_storage::readback[0m[33m: [33mconditional PUT is enabled but `unsafe_use_metadata` is disabled — lost-response recovery for conditional writes requires user metadata to stamp write-ids; without it, transient PUT failures may surface as spurious conflicts even when the write actually landed. See icechunk_storage::Settings::unsafe_use_metadata.[0m
+    [2;3mat[0m icechunk-storage/src/readback.rs:31
+
+  [2m2026-12-15T00:56:45.844268Z[0m [33m WARN[0m [1;33micechunk_arrow_object_store[0m[33m: [33mThe LocalFileSystem storage is not safe for concurrent commits. If more than one thread/process will attempt to commit at the same time, prefer using object stores.[0m
+    [2;3mat[0m icechunk-arrow-object-store/src/lib.rs:385
+
+  [2m2026-12-15T00:56:45.845164Z[0m [33m WARN[0m [1;33micechunk_storage::readback[0m[33m: [33mconditional PUT is enabled but `unsafe_use_metadata` is disabled — lost-response recovery for conditional writes requires user metadata to stamp write-ids; without it, transient PUT failures may surface as spurious conflicts even when the write actually landed. See icechunk_storage::Settings::unsafe_use_metadata.[0m
+    [2;3mat[0m icechunk-storage/src/readback.rs:31
+
+  [2m2026-12-15T00:57:10.356532Z[0m [33m WARN[0m [1;33micechunk_arrow_object_store[0m[33m: [33mThe LocalFileSystem storage is not safe for concurrent commits. If more than one thread/process will attempt to commit at the same time, prefer using object stores.[0m
+    [2;3mat[0m icechunk-arrow-object-store/src/lib.rs:385
+
+  [2m2026-12-15T00:57:10.417182Z[0m [33m WARN[0m [1;33micechunk_storage::readback[0m[33m: [33mconditional PUT is enabled but `unsafe_use_metadata` is disabled — lost-response recovery for conditional writes requires user metadata to stamp write-ids; without it, transient PUT failures may surface as spurious conflicts even when the write actually landed. See icechunk_storage::Settings::unsafe_use_metadata.[0m
+    [2;3mat[0m icechunk-storage/src/readback.rs:31
+
+  [2m2026-12-15T00:57:15.362057Z[0m [33m WARN[0m [1;33micechunk_arrow_object_store[0m[33m: [33mThe LocalFileSystem storage is not safe for concurrent commits. If more than one thread/process will attempt to commit at the same time, prefer using object stores.[0m
+    [2;3mat[0m icechunk-arrow-object-store/src/lib.rs:385
+
+  [2m2026-12-15T00:57:15.362964Z[0m [33m WARN[0m [1;33micechunk_storage::readback[0m[33m: [33mconditional PUT is enabled but `unsafe_use_metadata` is disabled — lost-response recovery for conditional writes requires user metadata to stamp write-ids; without it, transient PUT failures may surface as spurious conflicts even when the write actually landed. See icechunk_storage::Settings::unsafe_use_metadata.[0m
+    [2;3mat[0m icechunk-storage/src/readback.rs:31
+
+  [2m2026-12-15T00:57:41.686851Z[0m [33m WARN[0m [1;33micechunk_arrow_object_store[0m[33m: [33mThe LocalFileSystem storage is not safe for concurrent commits. If more than one thread/process will attempt to commit at the same time, prefer using object stores.[0m
+    [2;3mat[0m icechunk-arrow-object-store/src/lib.rs:385
+
+  [2m2026-12-15T00:57:41.699851Z[0m [33m WARN[0m [1;33micechunk_storage::readback[0m[33m: [33mconditional PUT is enabled but `unsafe_use_metadata` is disabled — lost-response recovery for conditional writes requires user metadata to stamp write-ids; without it, transient PUT failures may surface as spurious conflicts even when the write actually landed. See icechunk_storage::Settings::unsafe_use_metadata.[0m
+    [2;3mat[0m icechunk-storage/src/readback.rs:31
+
+  [2m2026-12-15T00:57:46.359735Z[0m [33m WARN[0m [1;33micechunk_arrow_object_store[0m[33m: [33mThe LocalFileSystem storage is not safe for concurrent commits. If more than one thread/process will attempt to commit at the same time, prefer using object stores.[0m
+    [2;3mat[0m icechunk-arrow-object-store/src/lib.rs:385
+
+  [2m2026-12-15T00:57:46.360631Z[0m [33m WARN[0m [1;33micechunk_storage::readback[0m[33m: [33mconditional PUT is enabled but `unsafe_use_metadata` is disabled — lost-response recovery for conditional writes requires user metadata to stamp write-ids; without it, transient PUT failures may surface as spurious conflicts even when the write actually landed. See icechunk_storage::Settings::unsafe_use_metadata.[0m
+    [2;3mat[0m icechunk-storage/src/readback.rs:31
+
+  [2m2026-12-15T00:58:11.402274Z[0m [33m WARN[0m [1;33micechunk_arrow_object_store[0m[33m: [33mThe LocalFileSystem storage is not safe for concurrent commits. If more than one thread/process will attempt to commit at the same time, prefer using object stores.[0m
+    [2;3mat[0m icechunk-arrow-object-store/src/lib.rs:385
+
+  [2m2026-12-15T00:58:11.415393Z[0m [33m WARN[0m [1;33micechunk_storage::readback[0m[33m: [33mconditional PUT is enabled but `unsafe_use_metadata` is disabled — lost-response recovery for conditional writes requires user metadata to stamp write-ids; without it, transient PUT failures may surface as spurious conflicts even when the write actually landed. See icechunk_storage::Settings::unsafe_use_metadata.[0m
+    [2;3mat[0m icechunk-storage/src/readback.rs:31
+
+  [2m2026-12-15T00:58:16.432547Z[0m [33m WARN[0m [1;33micechunk_arrow_object_store[0m[33m: [33mThe LocalFileSystem storage is not safe for concurrent commits. If more than one thread/process will attempt to commit at the same time, prefer using object stores.[0m
+    [2;3mat[0m icechunk-arrow-object-store/src/lib.rs:385
+
+  [2m2026-12-15T00:58:16.433837Z[0m [33m WARN[0m [1;33micechunk_storage::readback[0m[33m: [33mconditional PUT is enabled but `unsafe_use_metadata` is disabled — lost-response recovery for conditional writes requires user metadata to stamp write-ids; without it, transient PUT failures may surface as spurious conflicts even when the write actually landed. See icechunk_storage::Settings::unsafe_use_metadata.[0m
+    [2;3mat[0m icechunk-storage/src/readback.rs:31
+
+  [2m2026-12-15T00:58:41.492792Z[0m [33m WARN[0m [1;33micechunk_arrow_object_store[0m[33m: [33mThe LocalFileSystem storage is not safe for concurrent commits. If more than one thread/process will attempt to commit at the same time, prefer using object stores.[0m
+    [2;3mat[0m icechunk-arrow-object-store/src/lib.rs:385
+
+  [2m2026-12-15T00:58:41.505881Z[0m [33m WARN[0m [1;33micechunk_storage::readback[0m[33m: [33mconditional PUT is enabled but `unsafe_use_metadata` is disabled — lost-response recovery for conditional writes requires user metadata to stamp write-ids; without it, transient PUT failures may surface as spurious conflicts even when the write actually landed. See icechunk_storage::Settings::unsafe_use_metadata.[0m
+    [2;3mat[0m icechunk-storage/src/readback.rs:31
+
+  [2m2026-12-15T00:58:45.907318Z[0m [33m WARN[0m [1;33micechunk_arrow_object_store[0m[33m: [33mThe LocalFileSystem storage is not safe for concurrent commits. If more than one thread/process will attempt to commit at the same time, prefer using object stores.[0m
+    [2;3mat[0m icechunk-arrow-object-store/src/lib.rs:385
+
+  [2m2026-12-15T00:58:45.908217Z[0m [33m WARN[0m [1;33micechunk_storage::readback[0m[33m: [33mconditional PUT is enabled but `unsafe_use_metadata` is disabled — lost-response recovery for conditional writes requires user metadata to stamp write-ids; without it, transient PUT failures may surface as spurious conflicts even when the write actually landed. See icechunk_storage::Settings::unsafe_use_metadata.[0m
+    [2;3mat[0m icechunk-storage/src/readback.rs:31
+
+  [2m2026-12-15T00:59:10.563872Z[0m [33m WARN[0m [1;33micechunk_arrow_object_store[0m[33m: [33mThe LocalFileSystem storage is not safe for concurrent commits. If more than one thread/process will attempt to commit at the same time, prefer using object stores.[0m
+    [2;3mat[0m icechunk-arrow-object-store/src/lib.rs:385
+
+  [2m2026-12-15T00:59:10.577427Z[0m [33m WARN[0m [1;33micechunk_storage::readback[0m[33m: [33mconditional PUT is enabled but `unsafe_use_metadata` is disabled — lost-response recovery for conditional writes requires user metadata to stamp write-ids; without it, transient PUT failures may surface as spurious conflicts even when the write actually landed. See icechunk_storage::Settings::unsafe_use_metadata.[0m
+    [2;3mat[0m icechunk-storage/src/readback.rs:31
+
+  [2m2026-12-15T00:59:15.472901Z[0m [33m WARN[0m [1;33micechunk_arrow_object_store[0m[33m: [33mThe LocalFileSystem storage is not safe for concurrent commits. If more than one thread/process will attempt to commit at the same time, prefer using object stores.[0m
+    [2;3mat[0m icechunk-arrow-object-store/src/lib.rs:385
+
+  [2m2026-12-15T00:59:15.473797Z[0m [33m WARN[0m [1;33micechunk_storage::readback[0m[33m: [33mconditional PUT is enabled but `unsafe_use_metadata` is disabled — lost-response recovery for conditional writes requires user metadata to stamp write-ids; without it, transient PUT failures may surface as spurious conflicts even when the write actually landed. See icechunk_storage::Settings::unsafe_use_metadata.[0m
+    [2;3mat[0m icechunk-storage/src/readback.rs:31
+
+  [2m2026-12-15T00:59:41.108609Z[0m [33m WARN[0m [1;33micechunk_arrow_object_store[0m[33m: [33mThe LocalFileSystem storage is not safe for concurrent commits. If more than one thread/process will attempt to commit at the same time, prefer using object stores.[0m
+    [2;3mat[0m icechunk-arrow-object-store/src/lib.rs:385
+
+  [2m2026-12-15T00:59:41.121883Z[0m [33m WARN[0m [1;33micechunk_storage::readback[0m[33m: [33mconditional PUT is enabled but `unsafe_use_metadata` is disabled — lost-response recovery for conditional writes requires user metadata to stamp write-ids; without it, transient PUT failures may surface as spurious conflicts even when the write actually landed. See icechunk_storage::Settings::unsafe_use_metadata.[0m
+    [2;3mat[0m icechunk-storage/src/readback.rs:31
+
+  [2m2026-12-15T00:59:45.663314Z[0m [33m WARN[0m [1;33micechunk_arrow_object_store[0m[33m: [33mThe LocalFileSystem storage is not safe for concurrent commits. If more than one thread/process will attempt to commit at the same time, prefer using object stores.[0m
+    [2;3mat[0m icechunk-arrow-object-store/src/lib.rs:385
+
+  [2m2026-12-15T00:59:45.664720Z[0m [33m WARN[0m [1;33micechunk_storage::readback[0m[33m: [33mconditional PUT is enabled but `unsafe_use_metadata` is disabled — lost-response recovery for conditional writes requires user metadata to stamp write-ids; without it, transient PUT failures may surface as spurious conflicts even when the write actually landed. See icechunk_storage::Settings::unsafe_use_metadata.[0m
+    [2;3mat[0m icechunk-storage/src/readback.rs:31
+

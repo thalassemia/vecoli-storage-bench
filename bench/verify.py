@@ -7,14 +7,15 @@ from bench.zarr_reader import read_ragged
 def verify(pq_dir: str, zarr_path: str) -> list[str]:
     files = sorted(glob.glob(pq_dir + "/*.pq"), key=lambda f: int(f.split("/")[-1][:-3]))
     t = pa.concat_tables([pl.read_parquet(f, hive_partitioning=False).to_arrow() for f in files], promote_options="permissive").sort_by("time")
-    g = zarr.open_group(zarr_path, mode="r")
+    from bench.zarr_reader import LazyCell
+    g = LazyCell(zarr_path)
     problems = []
     for name in t.column_names:
         col = t[name].combine_chunks()
         try:
-            if name in g and g[name].attrs.get("encoding") == "json":
+            if name in g and getattr(g[name], "attrs", {}).get("encoding") == "json":
                 problems.append(f"{name}: stored as JSON"); continue
-            if name + ".values" in g:
+            if (name + ".values") in g:
                 rows = read_ragged(g, name)
                 ref = col.to_pylist()
                 ok = all((len(r) == 0 and (x is None or len(x) == 0)) or np.array_equal(r, np.asarray(x)) for r, x in zip(rows, ref))

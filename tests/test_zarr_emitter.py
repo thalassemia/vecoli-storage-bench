@@ -22,7 +22,8 @@ def run(emitter_cls, tmp_path, steps, threaded=True, batch_size=4, **cfg):
     e.success = True
     e.finalize()
     path, _ = list_cells(str(tmp_path), "exp")[0]
-    return zarr.open_group(path, mode="r"), path
+    from bench.zarr_reader import open_store
+    return zarr.open_group(open_store(path), mode="r"), path
 
 
 @pytest.mark.parametrize("threaded", [True, False])
@@ -130,3 +131,30 @@ def test_open_experiment(tmp_path):
     ds = open_experiment(cells, ["m"])
     assert ds.sizes["row"] == 15 and ds["m"].dtype == np.uint32
     assert int(ds["m"].where(ds["generation"] == 2, drop=True).max()) == 9
+
+
+@pytest.mark.parametrize("store", ["dir", "zip", "icechunk"])
+def test_final_store_compaction(tmp_path, store):
+    from bench.zarr_reader import LazyCell
+
+    steps = [{"x": float(t), "n": t, "flag": t % 2 == 0, "s": f"m{t}",
+              "bulk": np.arange(5000, dtype=np.int64) + t, "mat": np.ones((2, 3)) * t,
+              "r": np.arange(t % 4), "late": None if t < 5 else 2.5} for t in range(10)]
+    # reference: uncompacted
+    g_ref, _ = run(ZarrEmitter, tmp_path / "ref", steps)
+    _, path = run(ZarrEmitter, tmp_path / "c", steps, final_store=store, inner_chunk_bytes=4096)
+    assert path.endswith({"dir": ".zarr", "zip": ".zarr.zip", "icechunk": ".icechunk"}[store])
+    assert not (tmp_path / "c" / "exp" / "_staging").exists() or not any((tmp_path / "c" / "exp" / "_staging").rglob("zarr.json"))
+    cell = LazyCell(path)
+    pm = cell.packed_map()
+    assert {"x", "n", "flag", "late"} <= set(pm)  # scalars packed by dtype
+    for name in ["time", "x", "n", "flag", "s", "bulk", "mat", "late", "r.values", "r.lengths"]:
+        got = cell[name]
+        got = got[:] if not isinstance(got, np.ndarray) else got
+        np.testing.assert_array_equal(np.asarray(got), np.asarray(g_ref[name][:]))
+    assert cell["bulk"][:, 4999].tolist() == [4999 + t for t in range(10)]
+    if store == "zip":
+        import os
+        assert os.path.isfile(path)
+    ds = open_cell(path)
+    assert ds.sizes["time"] == 10 and f"__scalars__float64" in ds

@@ -16,6 +16,7 @@ dependencies = [
     "dask[array]",
     "psutil",
     "pandas",
+    "icechunk>=2.4.2",
 ]
 [project.optional-dependencies]
 zarrs = ["zarrs"]

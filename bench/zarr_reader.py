@@ -25,7 +25,7 @@ import zarr
 
 PART_RE = re.compile(
     r"experiment_id=(?P<experiment_id>[^/]+)/variant=(?P<variant>-?\d+)/lineage_seed=(?P<lineage_seed>-?\d+)/"
-    r"generation=(?P<generation>\d+)/agent_id=(?P<agent_id>[^/]+)\.zarr$"
+    r"generation=(?P<generation>\d+)/agent_id=(?P<agent_id>[^/]+?)\.(?:zarr|zarr\.zip|icechunk)$"
 )
 
 
@@ -34,7 +34,7 @@ def list_cells(out_dir: str, experiment_id: str, **filters) -> list[tuple[str, d
 
     Filter values may be scalars or callables, e.g. ``generation=lambda g: g > 1``.
     """
-    pattern = os.path.join(out_dir, experiment_id, "history_zarr", "*", "*", "*", "*", "*.zarr")
+    pattern = os.path.join(out_dir, experiment_id, "history_zarr", "*", "*", "*", "*", "agent_id=*")
     out = []
     for p in sorted(glob.glob(pattern)):
         m = PART_RE.search(p)
@@ -57,8 +57,9 @@ def list_cells(out_dir: str, experiment_id: str, **filters) -> list[tuple[str, d
 def open_cell(path: str, variables: Optional[Iterable[str]] = None, chunks=None) -> xr.Dataset:
     """Open one cell store. ``chunks={}`` gives Dask arrays on the stored chunks;
     ``chunks=None`` gives lazily-indexed NumPy-backed arrays (no Dask)."""
-    ds = xr.open_zarr(path, consolidated=True, chunks=chunks, zarr_format=3, decode_times=False,
-                      mask_and_scale=False)
+    store = open_store(path) if path.endswith((".zip", ".icechunk")) else path
+    ds = xr.open_zarr(store, consolidated=None if path.endswith(".icechunk") else True, chunks=chunks,
+                      zarr_format=3, decode_times=False, mask_and_scale=False)
     if variables is not None:
         variables = list(variables)
         keep = set(variables) | {"time"}
@@ -95,23 +96,74 @@ def read_ragged(group: zarr.Group, name: str, rows: slice = slice(None)) -> list
     return [values[offs[i] - base:offs[i + 1] - base] for i in range(start, stop)]
 
 
+def open_store(path: str):
+    """A read-only zarr store for a cell: directory, ``.zarr.zip`` or Icechunk repo."""
+    if path.endswith(".zip"):
+        from zarr.storage import ZipStore
+
+        return ZipStore(path, mode="r")
+    if path.endswith(".icechunk"):
+        import icechunk
+
+        repo = icechunk.Repository.open(icechunk.local_filesystem_storage(path))
+        return repo.readonly_session("main").store
+    from zarr.storage import LocalStore
+
+    return LocalStore(path, read_only=True)
+
+
 class LazyCell:
-    """Open arrays of one cell store on demand (one small ``zarr.json`` read per
+    """Open arrays of one cell store on demand (one small metadata read per
     array) instead of materialising metadata for all ~350 arrays up front,
-    which costs ~18 ms per cell with ``zarr.open_consolidated``."""
+    which costs ~18 ms per cell with ``zarr.open_consolidated``.
+
+    Works on directory, zip and Icechunk stores. Scalar fields packed by
+    :func:`bench.zarr_compact.compact_cell` are resolved transparently: the
+    packed array is decoded once per cell and the column returned as NumPy.
+    """
 
     def __init__(self, path: str):
         self.path = path
-        self._cache: dict[str, zarr.Array] = {}
+        self.store = open_store(path)
+        self._cache: dict[str, object] = {}
+        self._packed_map = None
+        self._packed: dict[str, np.ndarray] = {}
 
-    def __getitem__(self, name: str) -> zarr.Array:
+    def packed_map(self) -> dict:
+        if self._packed_map is None:
+            root = zarr.open_group(self.store, mode="r", zarr_format=3, use_consolidated=False)
+            self._packed_map = dict(root.attrs.get("packed_scalars", {}))
+        return self._packed_map
+
+    def __getitem__(self, name: str):
         a = self._cache.get(name)
-        if a is None:
-            a = self._cache[name] = zarr.open_array(os.path.join(self.path, name), mode="r", zarr_format=3)
+        if a is not None:
+            return a
+        pm = {} if self._exists(name) else self.packed_map()
+        if name in pm:
+            arr_name, col = pm[name]
+            if arr_name not in self._packed:
+                self._packed[arr_name] = zarr.open_array(self.store, path=arr_name, mode="r", zarr_format=3)[:]
+            a = self._packed[arr_name][:, col]
+        else:
+            a = zarr.open_array(self.store, path=name, mode="r", zarr_format=3)
+        self._cache[name] = a
         return a
 
+    def _exists(self, name: str) -> bool:
+        if not self.path.endswith((".zip", ".icechunk")):
+            return os.path.exists(os.path.join(self.path, name, "zarr.json"))
+        if not hasattr(self, "_keys"):
+            root = zarr.open_group(self.store, mode="r", zarr_format=3)
+            self._keys = set(root.array_keys())
+        return name in self._keys
+
     def __contains__(self, name: str) -> bool:
-        return os.path.exists(os.path.join(self.path, name, "zarr.json"))
+        return name in self.packed_map() or self._exists(name)
+
+    def names(self) -> list[str]:
+        root = zarr.open_group(self.store, mode="r", zarr_format=3)
+        return sorted(set(root.array_keys()) | set(self.packed_map()))
 
 
 def _dask_var(arr: zarr.Array):
@@ -137,6 +189,9 @@ def open_experiment_fast(cells: list[tuple[str, dict]], variables: list[str]) ->
     data_vars = {}
     for v in variables:
         arrs = [c[v] for c in lazy]
+        if isinstance(arrs[0], np.ndarray):  # packed scalar column, already in memory
+            data_vars[v] = (["row"], da.from_array(np.concatenate(arrs), chunks=-1))
+            continue
         dims = ["row"] + list(arrs[0].metadata.dimension_names[1:])
         data_vars[v] = (dims, da.concatenate([_dask_var(a) for a in arrs], axis=0))
     return xr.Dataset(data_vars, coords=coords)
