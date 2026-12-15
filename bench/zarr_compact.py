@@ -84,7 +84,13 @@ def compact_cell(src_path: str, dst_path: str, store: str = "zip", batch_size: i
                  inner_chunk_bytes: int = 1 << 20, pack_scalars: bool = True, workers: int = 4,
                  clevel: int = 3, shard_bytes: int = 64 << 20) -> str:
     """Rewrite ``src_path`` into ``dst_path``. Returns the final path."""
-    src = zarr.open_group(src_path, mode="r", zarr_format=3)
+    from bench import fsutil
+
+    remote_src = fsutil.is_uri(src_path)
+    remote_dst = fsutil.is_uri(dst_path)
+    # Remote source: one GET of the consolidated root metadata instead of one per array.
+    src = zarr.open_group(fsutil.zarr_store(src_path, read_only=True) if remote_src else src_path,
+                          mode="r", zarr_format=3)
     attrs = dict(src.attrs)
     arrays = dict(src.arrays())
     n = int(attrs.get("n_steps", arrays["time"].shape[0]))
@@ -93,15 +99,24 @@ def compact_cell(src_path: str, dst_path: str, store: str = "zip", batch_size: i
     if store == "icechunk":
         import icechunk
 
-        shutil.rmtree(dst_path, ignore_errors=True)
+        fsutil.rm(dst_path)
         cfg = icechunk.RepositoryConfig.default()
         cfg.inline_chunk_threshold_bytes = 4096
-        repo = icechunk.Repository.create(icechunk.local_filesystem_storage(dst_path), config=cfg)
+        repo = icechunk.Repository.create(fsutil.icechunk_storage(dst_path), config=cfg)
         session = repo.writable_session("main")
         target = session.store
         work_dir = None
     else:
-        work_dir = dst_path + ".tmp" if store == "zip" else dst_path
+        if remote_dst:
+            # Build locally, then upload: one PUT for zip, a concurrent batch for dir.
+            import tempfile
+
+            local_root = tempfile.mkdtemp(prefix="zarr-compact-")
+            local_dst = os.path.join(local_root, os.path.basename(dst_path))
+            fsutil.rm(dst_path)
+        else:
+            local_root, local_dst = None, dst_path
+        work_dir = local_dst + ".tmp" if store == "zip" else local_dst
         shutil.rmtree(work_dir, ignore_errors=True)
         target = work_dir
     g = zarr.open_group(target, mode="w", zarr_format=3)
@@ -166,14 +181,21 @@ def compact_cell(src_path: str, dst_path: str, store: str = "zip", batch_size: i
         return dst_path
     zarr.consolidate_metadata(work_dir)
     if store == "zip":
-        tmp_zip = dst_path + ".part"
+        tmp_zip = local_dst + ".part"
         with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as zf:
             for root, _, files in os.walk(work_dir):
                 for f in files:
                     full = os.path.join(root, f)
                     zf.write(full, os.path.relpath(full, work_dir))
-        os.replace(tmp_zip, dst_path)  # atomic publish
         shutil.rmtree(work_dir)
+        if remote_dst:
+            fsutil.put(tmp_zip, dst_path)  # single-object PUT: atomic publish
+        else:
+            os.replace(tmp_zip, dst_path)  # atomic publish
+    elif remote_dst:
+        fsutil.put_tree(work_dir, dst_path)
+    if local_root:
+        shutil.rmtree(local_root, ignore_errors=True)
     return dst_path
 
 
@@ -181,3 +203,33 @@ def compacted_path(store_path: str, store: str) -> str:
     """Final path for a cell store compacted to ``store``."""
     base = store_path[: -len(".zarr")] if store_path.endswith(".zarr") else store_path
     return {"dir": base + ".zarr", "zip": base + ".zarr.zip", "icechunk": base + ".icechunk"}[store]
+
+
+def main(argv=None) -> None:
+    """CLI for a standalone compaction task (e.g. a Nextflow process)."""
+    import argparse
+    import time
+
+    ap = argparse.ArgumentParser(description="Compact one finished ZarrEmitter cell store")
+    ap.add_argument("--src", required=True, help="staging store (local path or gs:// / s3:// URI)")
+    ap.add_argument("--dst", required=True, help="output path / URI (.zarr.zip, .icechunk or .zarr)")
+    ap.add_argument("--store", default="zip", choices=["zip", "icechunk", "dir"])
+    ap.add_argument("--workers", type=int, default=1)
+    ap.add_argument("--delete-src", action="store_true", help="delete the staging store after publishing")
+    ap.add_argument("--pipeline", default="zarrs", choices=["zarrs", "default"])
+    a = ap.parse_args(argv)
+    cfg = {"threading.max_workers": a.workers}
+    if a.pipeline == "zarrs":
+        cfg["codec_pipeline.path"] = "zarrs.ZarrsCodecPipeline"
+    zarr.config.set(cfg)
+    t = time.perf_counter()
+    compact_cell(a.src, a.dst, store=a.store, workers=a.workers)
+    if a.delete_src:
+        from bench import fsutil
+
+        fsutil.rm(a.src)
+    print(f"compacted {a.src} -> {a.dst} in {time.perf_counter() - t:.1f}s")
+
+
+if __name__ == "__main__":
+    main()

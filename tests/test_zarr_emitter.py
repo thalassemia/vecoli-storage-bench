@@ -2,6 +2,7 @@
 ParquetEmitter reading back the same emits."""
 
 import json
+import os
 
 import numpy as np
 import pytest
@@ -158,3 +159,41 @@ def test_final_store_compaction(tmp_path, store):
         assert os.path.isfile(path)
     ds = open_cell(path)
     assert ds.sizes["time"] == 10 and f"__scalars__float64" in ds
+
+
+S3 = os.environ.get("AWS_ENDPOINT_URL")
+
+
+@pytest.mark.skipif(not S3, reason="set AWS_ENDPOINT_URL (e.g. a local moto server) to run bucket tests")
+@pytest.mark.parametrize("store", [None, "dir", "zip", "icechunk"])
+def test_bucket_output(tmp_path, store):
+    """Emitter -> s3:// (direct, or local staging + compacted upload), read back via LazyCell."""
+    import uuid
+
+    from bench import fsutil
+    from bench.zarr_reader import LazyCell
+
+    fs, _ = fsutil.get_fs("s3://bench-tests/x")
+    if not fs.exists("bench-tests"):
+        fs.mkdir("bench-tests")
+    uri = f"s3://bench-tests/{uuid.uuid4().hex}"
+    steps = [{"x": float(t), "bulk": np.arange(5000, dtype=np.int64) + t, "r": np.arange(t % 4)} for t in range(10)]
+    g_ref, _ = run(ZarrEmitter, tmp_path / "ref", steps)
+    cfg = {"final_store": store} if store else {}
+    e = ZarrEmitter({"out_uri": uri, "batch_size": 4, "inner_chunk_bytes": 4096, **cfg})
+    e.emit({"table": "configuration", "data": {"experiment_id": "exp", "variant": 0, "lineage_seed": 0, "agent_id": "0"}})
+    for t, agent in enumerate(steps):
+        e.emit({"table": "history", "data": {"time": float(t), "agents": {"0": agent}}})
+    e.success = True
+    e.finalize()
+    cells = list_cells(uri, "exp")
+    assert len(cells) == 1 and cells[0][0].startswith("s3://")
+    cell = LazyCell(cells[0][0])
+    for name in ["time", "x", "bulk", "r.values", "r.lengths"]:
+        got = cell[name]
+        got = got[:] if not isinstance(got, np.ndarray) else got
+        np.testing.assert_array_equal(np.asarray(got), np.asarray(g_ref[name][:]))
+    if store == "zip":
+        assert fsutil.du(cells[0][0])[1] == 1
+    assert not fsutil.exists(fsutil.join(uri, "exp", "_staging"))
+    fsutil.rm(uri)

@@ -109,5 +109,12 @@ results/cloud/<run_id>/
   chain. Icechunk uses its native GCS/S3 clients.
 - Zip stores are read with HTTP range requests through `fsspec` (4 MiB
   read-ahead blocks).
-- The S3 code path was tested locally against a moto S3 server; GCS was not
-  tested before the first cloud run.
+- The Rust `zarrs` codec pipeline only accelerates local directory stores;
+  every bucket store (and local zip / Icechunk) uses zarr-python's default
+  pipeline. Results record the pipeline that was *requested*.
+- "Cold" in a bucket = a fresh process (no fsspec / DuckDB / Polars caches);
+  there is no page-cache flush as in the local benchmark.
+- The S3 code path was tested end to end against a local moto S3 server
+  (`AWS_ENDPOINT_URL=...`, see `tests/test_zarr_emitter.py::test_bucket_output`);
+  all engines returned identical results. GCS has not been run yet: if the
+  first GCS run fails, `logs/` in the tarball will show where.

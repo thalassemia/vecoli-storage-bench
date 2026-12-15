@@ -19,6 +19,7 @@ import numpy as np
 import polars as pl
 import zarr
 
+from bench import fsutil
 from bench.vendored import parquet_emitter as pe
 from bench.zarr_reader import LazyCell, list_cells, open_experiment_fast
 from bench.zarr_reader import open_experiment as _open_experiment_xr
@@ -48,28 +49,36 @@ class Ctx:
     def __init__(self, datasets_root: str, engine: str, fmt: str):
         self.engine = engine
         self.fmt = fmt
-        self.pq_dir = os.path.join(datasets_root, "parquet")
-        self.zroot = os.path.join(datasets_root, fmt)
-        self.glob = os.path.join(self.pq_dir, EXP, "history", "*", "*", "*", "*", "*", "*.pq")
+        self.pq_dir = fsutil.join(datasets_root, "parquet")
+        self.zroot = fsutil.join(datasets_root, fmt)
+        self.glob = fsutil.join(self.pq_dir, EXP, "history", "*", "*", "*", "*", "*", "*.pq")
+        self.pl_opts = fsutil.polars_storage_options(self.glob)
         self.pool = ThreadPoolExecutor(os.cpu_count())
         self.conn = None
         if engine in ("duckdb", "polars"):
             self.history_sql, self.config_sql, self.success_sql = pe.dataset_sql(self.pq_dir, [EXP])
             if engine == "duckdb":
-                self.conn = pe.create_duckdb_conn()
+                self.conn = fsutil.duckdb_conn(self.pq_dir, pe.create_duckdb_conn)
         self._scalars = None
 
     def scan(self) -> pl.LazyFrame:
-        return pl.scan_parquet(self.glob, hive_partitioning=True, hive_schema=HIVE_SCHEMA)
+        return pl.scan_parquet(self.glob, hive_partitioning=True, hive_schema=HIVE_SCHEMA,
+                               storage_options=self.pl_opts)
 
     def scan_relaxed(self) -> pl.LazyFrame:
         """Per-file scans concatenated with type relaxation. Needed when the
         ParquetEmitter wrote the same column as Int64 in some cells and
         Float64 in others (it infers dtype from each cell's first value)."""
+        return pl.concat([pl.scan_parquet(f, hive_partitioning=True, hive_schema=HIVE_SCHEMA,
+                                          storage_options=self.pl_opts)
+                          for f in self.pq_files()], how="diagonal_relaxed")
+
+    def pq_files(self) -> list[str]:
+        if fsutil.is_uri(self.glob):
+            return fsutil.glob(self.glob)
         import glob as g
 
-        return pl.concat([pl.scan_parquet(f, hive_partitioning=True, hive_schema=HIVE_SCHEMA)
-                          for f in sorted(g.glob(self.glob))], how="diagonal_relaxed")
+        return sorted(g.glob(self.glob))
 
     def cells(self, **filters):
         return list_cells(self.zroot, EXP, **filters)
@@ -77,11 +86,15 @@ class Ctx:
     def scalars(self) -> list[str]:
         """Scalar numeric columns (same list for every engine), from the Parquet schema."""
         if self._scalars is None:
-            import glob as g
-
             import pyarrow.parquet as pq
 
-            sch = pq.read_schema(sorted(g.glob(self.glob))[0])
+            first = self.pq_files()[0]
+            if fsutil.is_uri(first):
+                fs, p = fsutil.get_fs(first)
+                with fs.open(p, "rb") as f:
+                    sch = pq.read_schema(f)
+            else:
+                sch = pq.read_schema(first)
             self._scalars = sorted(n for n, t in zip(sch.names, sch.types)
                                    if str(t) in ("double", "int64", "int32", "bool", "float") and n != "time")
         return self._scalars

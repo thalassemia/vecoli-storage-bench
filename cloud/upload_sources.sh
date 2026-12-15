@@ -14,7 +14,7 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 echo "Packing repo at $(git -C "$REPO" rev-parse --short HEAD) (uncommitted changes are NOT included)"
-git -C "$REPO" archive --format=tar.gz -o "$TMP/repo.tar.gz" HEAD
+git -C "$REPO" archive --format=tar.gz --add-virtual-file="COMMIT:$(git -C "$REPO" rev-parse --short HEAD)" -o "$TMP/repo.tar.gz" HEAD
 
 echo "Packing source cells from $VECOLI_OUT"
 SRC=test_installation_1

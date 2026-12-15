@@ -10,9 +10,14 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--variants", type=int, default=16)
 ap.add_argument("--src", default="data/datasets")
 ap.add_argument("--dst", default="data/datasets_scaled")
+ap.add_argument("--formats", default="parquet,zarr-sharded",
+                help="also e.g. zarr-compact-zip,zarr-compact-icechunk,zarr-compact-dir")
 a = ap.parse_args()
-for fmt, sub in [("parquet", "history"), ("parquet", "configuration"), ("parquet", "success"),
-                 ("zarr-sharded", "history_zarr")]:
+pairs = []
+for fmt in a.formats.split(","):
+    subs = ["history", "configuration", "success"] if fmt == "parquet" else ["history_zarr"]
+    pairs += [(fmt, sub) for sub in subs]
+for fmt, sub in pairs:
     base = os.path.join(a.src, fmt, "bench", sub, "experiment_id=bench")
     for v in range(a.variants):
         src_v = os.path.join(base, f"variant={v % 2}")

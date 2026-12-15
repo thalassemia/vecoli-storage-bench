@@ -51,8 +51,15 @@ def main():
         zarr.config.set({"codec_pipeline.path": "zarrs.ZarrsCodecPipeline"})
     from bench.queries import QUERIES, Ctx
 
-    if args.cold:
+    from bench import fsutil
+
+    remote = fsutil.is_uri(args.root)
+    if args.cold and not remote:
         evict(args.root, args.fmt)
+    # With a bucket, "cold" = a fresh process: no fsspec/DuckDB/Polars caches.
+    import warnings
+
+    warnings.filterwarnings("ignore", message="Array is unsupported by ZarrsCodecPipeline")
     times, fp, peak = [], None, 0.0
     for rep in range(args.reps):
         ctx = Ctx(args.root, args.engine, args.fmt)  # fresh connection / pools each rep
@@ -65,7 +72,7 @@ def main():
             ctx.conn.close()
         ctx.pool.shutdown()
     res = {"engine": args.engine, "fmt": args.fmt, "pipeline": args.pipeline if args.engine in ("zarr", "xarray") else None,
-           "query": args.query, "cold": args.cold, "times": times, "first_s": times[0],
+           "query": args.query, "cold": args.cold, "storage": fsutil.protocol(args.root), "times": times, "first_s": times[0],
            "best_s": min(times), "median_s": sorted(times)[len(times) // 2],
            "peak_rss_delta_mb": peak, "fingerprint": [fp[0], str(fp[1])]}
     print(json.dumps(res), flush=True)

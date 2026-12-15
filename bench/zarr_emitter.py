@@ -60,6 +60,7 @@ import numpy as np
 import zarr
 from zarr.codecs import BloscCodec, ZstdCodec
 
+from bench import fsutil
 from bench.vendored.parquet_emitter import (
     METADATA_PREFIX,
     USE_UINT16,
@@ -133,7 +134,8 @@ class ZarrEmitter:
     """
 
     def __init__(self, config: dict[str, Any]) -> None:
-        self.out_uri = config.get("out_uri") or os.path.abspath(config["out_dir"])
+        out = config.get("out_uri") or config["out_dir"]
+        self.out_uri = out if fsutil.is_uri(out) else os.path.abspath(out)
         self.batch_size = int(config.get("batch_size", 400))
         self.threaded = config.get("threaded", True)
         self.executor = ThreadPoolExecutor(1) if self.threaded else BlockingExecutor()
@@ -172,23 +174,29 @@ class ZarrEmitter:
         }
         self.experiment_id = exp
         self.partition = {**parts, "agent_id": agent_id}
-        rel = os.path.join(*(f"{k}={v}" for k, v in parts.items()), f"agent_id={agent_id}.zarr")
-        self.store_path = os.path.join(self.out_uri, exp, "history_zarr", rel)
+        rel = "/".join([*(f"{k}={v}" for k, v in parts.items()), f"agent_id={agent_id}.zarr"])
+        self.store_path = fsutil.join(self.out_uri, exp, "history_zarr", rel)
         self.final_path = None
+        self._tmp_staging = None
         if self.final_store:
             from bench.zarr_compact import compacted_path
 
             self.final_path = compacted_path(self.store_path, self.final_store)
             for stale in (self.final_path, self.store_path):
-                if os.path.isdir(stale):
-                    import shutil
+                fsutil.rm(stale)
+            staging_root = self.staging_dir
+            if staging_root is None:
+                if fsutil.is_uri(self.out_uri):
+                    # Batches go to fast local disk; only the compacted store is uploaded.
+                    import tempfile
 
-                    shutil.rmtree(stale)
-                elif os.path.exists(stale):
-                    os.remove(stale)
-            staging_root = self.staging_dir or os.path.join(self.out_uri, exp, "_staging")
-            self.store_path = os.path.join(staging_root, rel)
-        self.group = zarr.open_group(self.store_path, mode="w", zarr_format=3)
+                    staging_root = self._tmp_staging = tempfile.mkdtemp(prefix="zarr-staging-")
+                else:
+                    staging_root = os.path.join(self.out_uri, exp, "_staging")
+            self.store_path = fsutil.join(staging_root, rel)
+            fsutil.rm(self.store_path)
+        self.store = fsutil.zarr_store(self.store_path) if fsutil.is_uri(self.store_path) else self.store_path
+        self.group = zarr.open_group(self.store, mode="w", zarr_format=3)
 
     # ------------------------------------------------------------- inference
     def _infer(self, k: str, v: Any) -> Optional[FieldState]:
@@ -545,10 +553,9 @@ class ZarrEmitter:
             "json_fields": sorted(k for k, f in self.fields.items() if f.kind == JSONK),
             "config": cfg,
         })
-        zarr.consolidate_metadata(self.store_path)
+        zarr.consolidate_metadata(self.store)
         self.write_pool.shutdown(wait=True)
         if self.final_store:
-            import shutil
             import time as _time
 
             from bench.zarr_compact import compact_cell
@@ -556,7 +563,9 @@ class ZarrEmitter:
             t = _time.perf_counter()
             compact_cell(self.store_path, self.final_path, store=self.final_store, batch_size=self.batch_size,
                          inner_chunk_bytes=self.inner_chunk_bytes)
-            shutil.rmtree(self.store_path)
+            fsutil.rm(self.store_path)
+            if self._tmp_staging:
+                fsutil.rm(self._tmp_staging)
             self.compact_s = _time.perf_counter() - t
         if self.threaded:
             self.executor.shutdown(wait=True)
@@ -598,8 +607,8 @@ class XarrayZarrEmitter(ZarrEmitter):
             # "time" is itself a data field; avoid it becoming an index coordinate
             ds = xr.Dataset({k: v for k, v in dense.items()})
             if start == 0:
-                ds.to_zarr(self.store_path, mode="a", encoding=encoding, consolidated=False, zarr_format=3)
+                ds.to_zarr(self.store, mode="a", encoding=encoding, consolidated=False, zarr_format=3)
             else:
-                ds.to_zarr(self.store_path, mode="a", append_dim="time", consolidated=False, zarr_format=3)
+                ds.to_zarr(self.store, mode="a", append_dim="time", consolidated=False, zarr_format=3)
         if other:
             super()._write_batch(other, start, n)

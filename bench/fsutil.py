@@ -96,3 +96,86 @@ def icechunk_storage(path: str):
     if os.environ.get("AWS_ENDPOINT_URL"):
         kw = {"endpoint_url": os.environ["AWS_ENDPOINT_URL"], "allow_http": True, "force_path_style": True}
     return icechunk.s3_storage(bucket=bucket, prefix=prefix, from_env=True, **kw)
+
+
+def put_tree(local_dir: str, remote: str) -> int:
+    """Upload every file under ``local_dir`` to ``remote`` (concurrently). Returns file count."""
+    fs, p = get_fs(remote)
+    lpaths, rpaths = [], []
+    for root, _, files in os.walk(local_dir):
+        for f in files:
+            full = os.path.join(root, f)
+            lpaths.append(full)
+            rpaths.append(posixpath.join(p, os.path.relpath(full, local_dir).replace(os.sep, "/")))
+    if lpaths:
+        fs.put(lpaths, rpaths)
+    return len(lpaths)
+
+
+def zarr_store(path: str, read_only: bool = False):
+    """A zarr store for a local directory or bucket prefix."""
+    if is_uri(path):
+        from zarr.storage import FsspecStore
+
+        return FsspecStore.from_url(path, storage_options=storage_options(path) or None, read_only=read_only)
+    from zarr.storage import LocalStore
+
+    return LocalStore(path, read_only=read_only)
+
+
+def zip_reference_store(uri: str):
+    """Read-only zarr store over a remote ``ZIP_STORED`` archive.
+
+    Reads the central directory once (one or two ranged GETs at the end of the
+    object) plus every member's 30-byte local header (one concurrent batch),
+    then serves each key as a byte range of the zip object through fsspec's
+    ReferenceFileSystem, so chunk reads are concurrent ranged GETs instead of
+    ``zipfile`` seeks serialised behind a lock.
+    """
+    import struct
+    import zipfile
+
+    from zarr.storage import FsspecStore
+
+    fs, p = get_fs(uri)
+    with fs.open(p, "rb", block_size=1 << 20, cache_type="readahead") as f:
+        infos = [i for i in zipfile.ZipFile(f).infolist() if not i.is_dir()]
+    starts = [i.header_offset for i in infos]
+    heads = fs.cat_ranges([p] * len(infos), starts, [s + 30 for s in starts]) if infos else []
+    refs: dict = {}
+    for info, h in zip(infos, heads):
+        if info.compress_type != zipfile.ZIP_STORED:
+            raise ValueError(f"{uri}: member {info.filename} is compressed; expected ZIP_STORED")
+        n_name, n_extra = struct.unpack("<HH", h[26:30])
+        off = info.header_offset + 30 + n_name + n_extra
+        refs[info.filename] = [uri, off, info.file_size] if info.file_size else b""
+    rfs = fsspec.filesystem("reference", fo=refs, remote_protocol=protocol(uri),
+                            remote_options={**storage_options(uri), "asynchronous": True, "skip_instance_cache": True},
+                            asynchronous=True, skip_instance_cache=True)
+    return FsspecStore(rfs, path="", read_only=True)
+
+
+def polars_storage_options(path: str) -> dict | None:
+    if path.startswith("s3://") and os.environ.get("AWS_ENDPOINT_URL"):
+        return {"aws_endpoint_url": os.environ["AWS_ENDPOINT_URL"], "aws_allow_http": "true",
+                "aws_region": os.environ.get("AWS_DEFAULT_REGION", "us-east-1")}
+    return None
+
+
+def duckdb_conn(path: str, create):
+    """DuckDB connection for data under ``path`` using ``create`` (vEcoli's
+    ``create_duckdb_conn``); adds a path-style S3 secret for custom endpoints."""
+    proto = protocol(path)
+    if proto == "file":
+        return create()
+    if proto == "s3" and os.environ.get("AWS_ENDPOINT_URL"):
+        from urllib.parse import urlparse
+
+        conn = create()
+        u = urlparse(os.environ["AWS_ENDPOINT_URL"])
+        conn.execute("INSTALL httpfs; LOAD httpfs;")
+        conn.execute(f"""CREATE OR REPLACE SECRET s3ep (TYPE s3, KEY_ID '{os.environ.get("AWS_ACCESS_KEY_ID", "x")}',
+            SECRET '{os.environ.get("AWS_SECRET_ACCESS_KEY", "x")}', ENDPOINT '{u.netloc}', URL_STYLE 'path',
+            USE_SSL {'true' if u.scheme == 'https' else 'false'}, REGION '{os.environ.get("AWS_DEFAULT_REGION", "us-east-1")}')""")
+        return conn
+    return create(object_store="s3" if proto == "s3" else "gcs")
