@@ -18,6 +18,10 @@
 # to $BUCKET_URI/results/). Copy the tarball back and untar it into results/cloud/.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+# uv's installer puts it in ~/.local/bin (older versions: ~/.cargo/bin), which a
+# fresh login shell may not have on PATH yet
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+command -v uv >/dev/null || { echo "uv not found: run cloud/setup_instance.sh first" >&2; exit 1; }
 BUCKET_URI=${BUCKET_URI:?set BUCKET_URI}; BUCKET_URI=${BUCKET_URI%/}
 export VECOLI_OUT=${VECOLI_OUT:?set VECOLI_OUT to the extracted sources directory}
 PHASES=${PHASES:-"probe write compact build read"}
