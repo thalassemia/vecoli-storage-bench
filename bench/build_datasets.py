@@ -30,6 +30,7 @@ FORMATS = {
     "zarr-sized": {"layout": "sized"},
     "zarr-compact-zip": {"layout": "sharded", "final_store": "zip"},
     "zarr-compact-icechunk": {"layout": "sharded", "final_store": "icechunk"},
+    "zarr-compact-icechunk-native": {"layout": "sharded", "final_store": "icechunk", "compact_sharded": False},
     "zarr-compact-dir": {"layout": "sharded", "final_store": "dir"},
 }
 DEFAULT_FORMATS = "parquet,zarr-sharded,zarr-chunked"

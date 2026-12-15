@@ -71,8 +71,8 @@ def main():
         if ctx.conn is not None:
             ctx.conn.close()
         ctx.pool.shutdown()
-    res = {"engine": args.engine, "fmt": args.fmt, "pipeline": args.pipeline if args.engine in ("zarr", "xarray") else None,
-           "query": args.query, "cold": args.cold, "storage": fsutil.protocol(args.root), "times": times, "first_s": times[0],
+    res = {"engine": args.engine, "fmt": args.fmt, "pipeline": (("default" if remote else args.pipeline) if args.engine in ("zarr", "xarray") else None),
+           "query": args.query, "cold": args.cold, "storage": fsutil.protocol(args.root), "remote_io": fsutil.remote_io() if remote else None, "times": times, "first_s": times[0],
            "best_s": min(times), "median_s": sorted(times)[len(times) // 2],
            "peak_rss_delta_mb": peak, "fingerprint": [fp[0], str(fp[1])]}
     print(json.dumps(res), flush=True)

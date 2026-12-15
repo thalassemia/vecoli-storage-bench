@@ -40,6 +40,8 @@ EMITTERS = {
     "zarr-compact-dir": ("zarr", {"layout": "sharded", "final_store": "dir"}, "zarrs"),
     "zarr-compact-zip": ("zarr", {"layout": "sharded", "final_store": "zip"}, "zarrs"),
     "zarr-compact-icechunk": ("zarr", {"layout": "sharded", "final_store": "icechunk"}, "zarrs"),
+    "zarr-compact-icechunk-native": ("zarr", {"layout": "sharded", "final_store": "icechunk", "compact_sharded": False},
+                                     "zarrs"),
 }
 
 

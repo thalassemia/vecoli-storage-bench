@@ -10,6 +10,9 @@
 #   DATASETS_URI=<uri>    reuse datasets built by an earlier run (skips "build")
 #   STAGING_DIR=/mnt/ssd  local scratch for emitter staging (default: /tmp)
 #   KEEP_DATA=1           keep benchmark objects in the bucket afterwards
+#   PROBE_MB=1024         size of the large-object probe
+#   WRITE_EMITTERS="parquet zarr-sharded zarr-compact-zip zarr-compact-icechunk zarr-compact-icechunk-native zarr-compact-dir"
+#   BUILD_ARGS="--variants 2 --seeds 2 --gens 4"   experiment shape for "build"
 #
 # Output: results/cloud/$RUN_ID/ and results/cloud/$RUN_ID.tar.gz (also copied
 # to $BUCKET_URI/results/). Copy the tarball back and untar it into results/cloud/.
@@ -21,6 +24,9 @@ PHASES=${PHASES:-"probe write compact build read"}
 REPS=${REPS:-2}; READ_REPS=${READ_REPS:-3}
 export STAGING_DIR=${STAGING_DIR:-/tmp/vecoli_staging}
 export RUST_LOG=${RUST_LOG:-error}
+PROBE_MB=${PROBE_MB:-1024}
+WRITE_EMITTERS=${WRITE_EMITTERS:-"parquet zarr-sharded zarr-compact-zip zarr-compact-icechunk zarr-compact-icechunk-native zarr-compact-dir"}
+BUILD_ARGS=${BUILD_ARGS:-"--variants 2 --seeds 2 --gens 4"}
 mkdir -p "$STAGING_DIR"
 
 ENV_JSON=$(uv run python cloud/collect_env.py --bucket "$BUCKET_URI" --print-id)
@@ -38,13 +44,13 @@ py() { uv run python -W ignore "$@"; }
 
 if has probe; then
   log "probe: bucket throughput / latency"
-  py cloud/cloud_probe.py --uri "$RUN_URI/probe" --results "$OUT/probe.jsonl" >> "$OUT/logs/probe.log" 2>&1 || log "probe FAILED (see logs/probe.log)"
+  py cloud/cloud_probe.py --uri "$RUN_URI/probe" --results "$OUT/probe.jsonl" --big-mb "$PROBE_MB" >> "$OUT/logs/probe.log" 2>&1 || log "probe FAILED (see logs/probe.log)"
 fi
 
 if has write; then
   log "write: emitters writing one real cell to the bucket"
   for rep in $(seq "$REPS"); do for src in 0 1; do
-    for e in parquet zarr-sharded zarr-compact-zip zarr-compact-icechunk zarr-compact-dir; do
+    for e in $WRITE_EMITTERS; do
       py -m bench.write_bench --emitter "$e" --source "$src" --threaded 1 \
          --out "$RUN_URI/write" --staging-dir "$STAGING_DIR" --results "$OUT/write.jsonl" \
          >> "$OUT/logs/write.log" 2>&1 || log "write FAILED $e src=$src (see logs/write.log)"
@@ -69,18 +75,22 @@ if has compact; then
 fi
 
 if has build && [[ "$DATASETS_URI" == "$RUN_URI/datasets" ]]; then
-  log "build: 16-cell experiment in 4 formats"
-  py -m bench.build_datasets --out "$DATASETS_URI" --staging-dir "$STAGING_DIR" \
-     --formats parquet,zarr-sharded,zarr-compact-zip,zarr-compact-icechunk >> "$OUT/logs/build.log" 2>&1 \
+  log "build: experiment ($BUILD_ARGS) in 5 formats"
+  py -m bench.build_datasets $BUILD_ARGS --out "$DATASETS_URI" --staging-dir "$STAGING_DIR" \
+     --formats parquet,zarr-sharded,zarr-compact-zip,zarr-compact-icechunk,zarr-compact-icechunk-native >> "$OUT/logs/build.log" 2>&1 \
      || log "build FAILED (see logs/build.log)"
   py cloud/find_cells.py "$DATASETS_URI" --summary > "$OUT/datasets.json" 2>> "$OUT/logs/build.log"
 fi
 
-COMBOS=duckdb:parquet,polars:parquet,zarr:zarr-sharded,zarr:zarr-compact-zip,zarr:zarr-compact-icechunk,xarray:zarr-compact-zip,xarray:zarr-compact-icechunk
+COMBOS=duckdb:parquet,polars:parquet,zarr:zarr-sharded,zarr:zarr-compact-zip,zarr:zarr-compact-icechunk,zarr:zarr-compact-icechunk-native,xarray:zarr-compact-zip,xarray:zarr-compact-icechunk
 if has read; then
-  log "read: 11 access patterns x 7 engine/format combos (16 cells)"
+  log "read: 11 access patterns x 8 engine/format combos"
   py scripts/run_read.py --root "$DATASETS_URI" --combos "$COMBOS" --reps "$READ_REPS" --timeout 1800 \
      --results "$OUT/read.jsonl" > "$OUT/logs/read.log" 2>&1 || log "read FAILED (see logs/read.log)"
+  log "read: same zarr reads through fsspec (gcsfs/s3fs) instead of obstore"
+  BENCH_REMOTE_IO=fsspec py scripts/run_read.py --root "$DATASETS_URI" --reps "$READ_REPS" --timeout 1800 \
+     --combos zarr:zarr-sharded,zarr:zarr-compact-zip --results "$OUT/read_fsspec.jsonl" \
+     > "$OUT/logs/read_fsspec.log" 2>&1 || log "read_fsspec FAILED (see logs/read_fsspec.log)"
 fi
 
 if has scale; then
@@ -96,15 +106,10 @@ log "summarize"
 py scripts/summarize.py --dir "$OUT" > "$OUT/summary.md" 2>> "$OUT/logs/summarize.log"
 uv run python cloud/collect_env.py --bucket "$BUCKET_URI" --phases "$PHASES" --finish "$OUT/run.json" >/dev/null
 tar czf "results/cloud/$RUN_ID.tar.gz" -C results/cloud "$RUN_ID"
-case "$BUCKET_URI" in
-  gs://*) gcloud storage cp "results/cloud/$RUN_ID.tar.gz" "$BUCKET_URI/results/" ;;
-  s3://*) aws s3 cp "results/cloud/$RUN_ID.tar.gz" "$BUCKET_URI/results/$RUN_ID.tar.gz" ;;
-esac
+py -c "import sys; from bench import fsutil; fsutil.put(sys.argv[1], sys.argv[2])" \
+   "results/cloud/$RUN_ID.tar.gz" "$BUCKET_URI/results/$RUN_ID.tar.gz" || log "tarball upload FAILED"
 if [[ "${KEEP_DATA:-0}" != 1 ]]; then
   log "cleanup: deleting $RUN_URI (set KEEP_DATA=1 to keep)"
-  case "$BUCKET_URI" in
-    gs://*) gcloud storage rm -r "$RUN_URI" >/dev/null 2>&1 ;;
-    s3://*) aws s3 rm --recursive "$RUN_URI" >/dev/null 2>&1 ;;
-  esac
+  py -c "import sys; from bench import fsutil; fsutil.rm(sys.argv[1])" "$RUN_URI" || log "cleanup FAILED"
 fi
 log "done: results/cloud/$RUN_ID.tar.gz (copy: $BUCKET_URI/results/$RUN_ID.tar.gz)"

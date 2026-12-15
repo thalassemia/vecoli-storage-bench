@@ -59,6 +59,8 @@ def list_cells(out_dir: str, experiment_id: str, **filters) -> list[tuple[str, d
 def open_cell(path: str, variables: Optional[Iterable[str]] = None, chunks=None) -> xr.Dataset:
     """Open one cell store. ``chunks={}`` gives Dask arrays on the stored chunks;
     ``chunks=None`` gives lazily-indexed NumPy-backed arrays (no Dask)."""
+    if fsutil.is_uri(path):
+        fsutil.use_python_pipeline_for_remote()
     store = open_store(path) if path.endswith((".zip", ".icechunk")) or fsutil.is_uri(path) else path
     ds = xr.open_zarr(store, consolidated=None if path.endswith(".icechunk") else True, chunks=chunks,
                       zarr_format=3, decode_times=False, mask_and_scale=False)
@@ -103,6 +105,10 @@ def open_store(path: str):
     repo, on local disk or in a bucket (gs://, s3://)."""
     if fsutil.is_uri(path):
         if path.endswith(".zip"):
+            if fsutil.remote_io() == "obstore":
+                from bench.zipstore import IndexedZipStore
+
+                return IndexedZipStore(path)
             return fsutil.zip_reference_store(path)
         if path.endswith(".icechunk"):
             import icechunk
@@ -110,9 +116,13 @@ def open_store(path: str):
             return icechunk.Repository.open(fsutil.icechunk_storage(path)).readonly_session("main").store
         return fsutil.zarr_store(path, read_only=True)
     if path.endswith(".zip"):
-        from zarr.storage import ZipStore
+        if os.environ.get("BENCH_ZIPSTORE") == "zarr":  # A/B: zarr's locked ZipStore
+            from zarr.storage import ZipStore
 
-        return ZipStore(path, mode="r")
+            return ZipStore(path, mode="r")
+        from bench.zipstore import IndexedZipStore
+
+        return IndexedZipStore(path)
     if path.endswith(".icechunk"):
         import icechunk
 
@@ -135,6 +145,8 @@ class LazyCell:
 
     def __init__(self, path: str):
         self.path = path
+        if fsutil.is_uri(path):
+            fsutil.use_python_pipeline_for_remote()
         self.store = open_store(path)
         self._cache: dict[str, object] = {}
         self._packed_map = None

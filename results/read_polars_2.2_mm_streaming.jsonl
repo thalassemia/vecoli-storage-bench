@@ -1,0 +1,1 @@
+{"engine": "polars", "fmt": "parquet", "pipeline": null, "query": "monomer_mean", "cold": true, "storage": "file", "times": [0.9649484579567797, 0.7527514589601196, 0.6770152079989202], "first_s": 0.9649484579567797, "best_s": 0.6770152079989202, "median_s": 0.7527514589601196, "peak_rss_delta_mb": 1141.604352, "fingerprint": [11586863.637615511, "(2, 4309)"]}

@@ -36,7 +36,9 @@ def write_summary(name="write"):
             blocking[e] = st.median([(r["wall_s"] - r["writer_s"]) / r["steps"] * 1e3 for r in rs])
     for (e, th), rs in sorted(g.items(), key=lambda x: (st.median([r["wall_s"] for r in x[1]]))):
         med = lambda k: st.median([r.get(k) or 0 for r in rs])  # noqa
-        vals = [e, th, med("wall_s"), med("writer_s"), blocking.get(e, float("nan")), med("max_emit_ms"),
+        # no unthreaded run (cloud): fall back to measured main-thread emit time
+        main_ms = blocking.get(e, med("emit_s") / max(1, med("steps")) * 1e3 if rs[0].get("emit_s") else float("nan"))
+        vals = [e, th, med("wall_s"), med("writer_s"), main_ms, med("max_emit_ms"),
                 med("bytes") / 1e6, med("files"), med("peak_rss_delta_mb")]
         out.append("| {} | {} | {:.2f} | {:.2f} | {:.2f} | {:.0f} | {:.0f} | {:.0f} | {:.0f} |".format(*vals))
         csv.append(",".join(str(v) for v in vals))
@@ -77,7 +79,7 @@ def read_summary(name="read"):
     # fingerprints
     fp = defaultdict(set)
     for (q, c), r in cell.items():
-        if "fingerprint" in r:
+        if "fingerprint" in r and q != "list_columns":  # lists columns/arrays/vars: differs by design
             fp[q].add(round(r["fingerprint"][0], 0))
     bad = {q: v for q, v in fp.items() if len(v) > 1}
     print("fingerprint mismatches:", bad or "none")
@@ -128,8 +130,9 @@ def cloud_summary():
     if os.path.exists(f"{R}/datasets.json"):
         print("\n## Datasets\n\n```\n" + open(f"{R}/datasets.json").read().strip() + "\n```")
     sections = [("Bucket probe", probe_summary), ("Write (one cell to the bucket)", write_summary),
-                ("Compaction (bucket -> bucket)", compact_summary), ("Read, 16 cells", read_summary),
-                ("Read, 128 cells", lambda: read_summary("read_scaled"))]
+                ("Compaction (bucket -> bucket)", compact_summary), ("Read", read_summary),
+                ("Read via fsspec (obstore is the default above)", lambda: read_summary("read_fsspec")),
+                ("Read, scaled to 128 cells", lambda: read_summary("read_scaled"))]
     for title, fn in sections:
         print(f"\n## {title}\n")
         try:

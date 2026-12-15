@@ -25,6 +25,8 @@ def main():
     ap.add_argument("--pipeline", default="zarrs", choices=["zarrs", "default"])
     ap.add_argument("--out", default="data/compact_bench")
     ap.add_argument("--results", default="results/compact.jsonl")
+    ap.add_argument("--unsharded", action="store_true", help="plain chunks, no zarr sharding (Icechunk-native)")
+    ap.add_argument("--chunk-mib", type=float, default=None, help="chunk size (default 1, or 4 with --unsharded)")
     args = ap.parse_args()
     import zarr
 
@@ -45,11 +47,14 @@ def main():
     r0 = resource.getrusage(resource.RUSAGE_SELF)
     with PeakRSS() as mem:
         t = time.perf_counter()
-        compact_cell(args.src, dst, store=args.store, workers=args.workers)
+        cmib = args.chunk_mib or (4.0 if args.unsharded else 1.0)
+        compact_cell(args.src, dst, store=args.store, workers=args.workers, sharded=not args.unsharded,
+                     inner_chunk_bytes=int(cmib * (1 << 20)))
         wall = time.perf_counter() - t
     r1 = resource.getrusage(resource.RUSAGE_SELF)
     out_bytes, out_files = fsutil.du(dst)
-    res = {"src": args.src, "store": args.store, "workers": args.workers, "pipeline": args.pipeline,
+    res = {"src": args.src, "store": args.store + ("-native" if args.unsharded else ""), "workers": args.workers,
+           "pipeline": args.pipeline, "chunk_mib": cmib,
            "wall_s": wall, "cpu_s": (r1.ru_utime - r0.ru_utime) + (r1.ru_stime - r0.ru_stime),
            "peak_rss_delta_mb": (mem.peak - mem.base) / 1e6, "in_bytes": in_bytes, "in_files": in_files,
            "out_bytes": out_bytes, "out_files": out_files,

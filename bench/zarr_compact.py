@@ -40,6 +40,7 @@ import zarr
 from zarr.codecs import ZstdCodec
 
 PACK_PREFIX = "__scalars__"
+ZIP_INDEX = ".zipindex.json"  # {member: [data_offset, size]}; lets remote readers skip local headers
 _STR = np.dtypes.StringDType()
 
 
@@ -82,17 +83,29 @@ def _layout(name: str, a: zarr.Array, n_time: int, batch: int, inner_bytes: int,
 
 def compact_cell(src_path: str, dst_path: str, store: str = "zip", batch_size: int = 400,
                  inner_chunk_bytes: int = 1 << 20, pack_scalars: bool = True, workers: int = 4,
-                 clevel: int = 3, shard_bytes: int = 64 << 20) -> str:
-    """Rewrite ``src_path`` into ``dst_path``. Returns the final path."""
+                 clevel: int = 3, shard_bytes: int = 64 << 20, sharded: bool = True) -> str:
+    """Rewrite ``src_path`` into ``dst_path``. Returns the final path.
+
+    ``sharded=False`` writes plain chunks of ~``inner_chunk_bytes`` with no
+    zarr sharding codec. That is Icechunk's native layout: its manifest maps
+    every chunk to (object, offset, length), so a read is one lookup and one
+    GET with no shard-index round trip or Python sharding codec.
+    """
     from bench import fsutil
 
     remote_src = fsutil.is_uri(src_path)
     remote_dst = fsutil.is_uri(dst_path)
     # Remote source: one GET of the consolidated root metadata instead of one per array.
-    src = zarr.open_group(fsutil.zarr_store(src_path, read_only=True) if remote_src else src_path,
-                          mode="r", zarr_format=3)
-    attrs = dict(src.attrs)
-    arrays = dict(src.arrays())
+    import contextlib
+
+    # Bucket source: open its arrays with zarr-python's pipeline (zarrs is
+    # slower on bucket stores, see fsutil.use_python_pipeline_for_remote); the
+    # pipeline binds at open, so local writes below still use the global one.
+    with (zarr.config.set({"codec_pipeline.path": fsutil.PY_PIPELINE}) if remote_src else contextlib.nullcontext()):
+        src = zarr.open_group(fsutil.zarr_store(src_path, read_only=True) if remote_src else src_path,
+                              mode="r", zarr_format=3)
+        attrs = dict(src.attrs)
+        arrays = dict(src.arrays())
     n = int(attrs.get("n_steps", arrays["time"].shape[0]))
     comp = [ZstdCodec(level=clevel)]
 
@@ -148,7 +161,8 @@ def compact_cell(src_path: str, dst_path: str, store: str = "zip", batch_size: i
     # --- everything else, one write per array
     def copy(name):
         a = arrays[name]
-        chunks, shards = _layout(name, a, n, batch_size, inner_chunk_bytes, shard_bytes)
+        chunks, blocks = _layout(name, a, n, batch_size, inner_chunk_bytes, shard_bytes)
+        shards = blocks if sharded else None
         kw = {}
         if not _is_str(a.dtype):
             kw["compressors"] = comp
@@ -158,12 +172,12 @@ def compact_cell(src_path: str, dst_path: str, store: str = "zip", batch_size: i
                            attributes=dict(a.attrs), **kw)
         if not a.size:
             return
-        if shards is None:
+        if blocks is None:
             b[...] = a[...]
             return
-        # copy one output shard-block at a time along the split axis
+        # copy one ~shard_bytes block at a time along the split axis (bounds memory)
         ax = 1 if (a.ndim > 1 and (a.metadata.dimension_names or ())[:1] == ("time",)) else 0
-        step = shards[ax]
+        step = blocks[ax]
         for lo in range(0, a.shape[ax], step):
             sl = [slice(None)] * a.ndim
             sl[ax] = slice(lo, min(lo + step, a.shape[ax]))
@@ -182,11 +196,15 @@ def compact_cell(src_path: str, dst_path: str, store: str = "zip", batch_size: i
     zarr.consolidate_metadata(work_dir)
     if store == "zip":
         tmp_zip = local_dst + ".part"
+        # Data first, then every zarr.json together at the end (next to the
+        # index and central directory): a remote reader's single tail GET then
+        # holds all metadata, so opening arrays costs no extra round trips.
+        members = sorted(os.path.relpath(os.path.join(r, f), work_dir) for r, _, fs in os.walk(work_dir) for f in fs)
+        members.sort(key=lambda m: os.path.basename(m) == "zarr.json")
         with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as zf:
-            for root, _, files in os.walk(work_dir):
-                for f in files:
-                    full = os.path.join(root, f)
-                    zf.write(full, os.path.relpath(full, work_dir))
+            for m in members:
+                zf.write(os.path.join(work_dir, m), m)
+        _append_zip_index(tmp_zip)
         shutil.rmtree(work_dir)
         if remote_dst:
             fsutil.put(tmp_zip, dst_path)  # single-object PUT: atomic publish
@@ -197,6 +215,32 @@ def compact_cell(src_path: str, dst_path: str, store: str = "zip", batch_size: i
     if local_root:
         shutil.rmtree(local_root, ignore_errors=True)
     return dst_path
+
+
+def _append_zip_index(path: str) -> None:
+    """Append ``ZIP_INDEX`` (data offset and size of every member) as the last
+    member. A remote reader then needs the central directory plus this one
+    member instead of one ranged GET per member's local header."""
+    import json
+    import struct
+
+    idx = {}
+    with open(path, "rb") as fh, zipfile.ZipFile(path) as zf:
+        for i in zf.infolist():
+            fh.seek(i.header_offset)
+            n_name, n_extra = struct.unpack("<HH", fh.read(30)[26:30])
+            idx[i.filename] = [i.header_offset + 30 + n_name + n_extra, i.file_size]
+    with zipfile.ZipFile(path, "a", compression=zipfile.ZIP_STORED, allowZip64=True) as zf:
+        zf.writestr(ZIP_INDEX, json.dumps(idx, separators=(",", ":")))
+    # Point at the index from the archive comment so readers can skip parsing
+    # the central directory: "zipindex:<data offset>:<size>".
+    with open(path, "rb") as fh, zipfile.ZipFile(path) as zf:
+        i = zf.getinfo(ZIP_INDEX)
+        fh.seek(i.header_offset)
+        n_name, n_extra = struct.unpack("<HH", fh.read(30)[26:30])
+        off = i.header_offset + 30 + n_name + n_extra
+    with zipfile.ZipFile(path, "a") as zf:
+        zf.comment = f"zipindex:{off}:{i.file_size}".encode()
 
 
 def compacted_path(store_path: str, store: str) -> str:
@@ -217,13 +261,16 @@ def main(argv=None) -> None:
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--delete-src", action="store_true", help="delete the staging store after publishing")
     ap.add_argument("--pipeline", default="zarrs", choices=["zarrs", "default"])
+    ap.add_argument("--unsharded", action="store_true", help="plain chunks, no zarr sharding (Icechunk-native)")
+    ap.add_argument("--chunk-mib", type=float, default=1.0, help="target uncompressed chunk size")
     a = ap.parse_args(argv)
     cfg = {"threading.max_workers": a.workers}
     if a.pipeline == "zarrs":
         cfg["codec_pipeline.path"] = "zarrs.ZarrsCodecPipeline"
     zarr.config.set(cfg)
     t = time.perf_counter()
-    compact_cell(a.src, a.dst, store=a.store, workers=a.workers)
+    compact_cell(a.src, a.dst, store=a.store, workers=a.workers, sharded=not a.unsharded,
+                 inner_chunk_bytes=int(a.chunk_mib * (1 << 20)))
     if a.delete_src:
         from bench import fsutil
 

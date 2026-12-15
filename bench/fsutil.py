@@ -112,9 +112,56 @@ def put_tree(local_dir: str, remote: str) -> int:
     return len(lpaths)
 
 
+def remote_io() -> str:
+    """Remote I/O backend for reads: "obstore" (Rust object_store; default when
+    installed) or "fsspec" (gcsfs/s3fs). Override with BENCH_REMOTE_IO."""
+    want = os.environ.get("BENCH_REMOTE_IO")
+    if want:
+        return want
+    import importlib.util
+
+    return "obstore" if importlib.util.find_spec("obstore") else "fsspec"
+
+
+_OBSTORES: dict = {}
+
+PY_PIPELINE = "zarr.core.codec_pipeline.BatchedCodecPipeline"
+
+
+def use_python_pipeline_for_remote() -> None:
+    """Switch this process to zarr-python's codec pipeline before opening bucket
+    arrays. zarrs engages on ObjectStore but sets up a client per array (~85 ms
+    each on an S3 mock) and was 4.8x slower on a full ``bulk`` read than
+    obstore + the Python pipeline; on FsspecStore it falls back anyway. zarr
+    binds the pipeline when an array is opened, so this must run first."""
+    import zarr
+
+    if zarr.config.get("codec_pipeline.path") != PY_PIPELINE:
+        zarr.config.set({"codec_pipeline.path": PY_PIPELINE})
+
+
+def obstore_for(uri: str):
+    """(obstore store at the bucket root, object key) for a gs:// or s3:// URI.
+    One store per bucket per process so the HTTP connection pool is shared.
+    Credentials/endpoints come from the environment or VM metadata."""
+    from obstore.store import from_url
+
+    proto, rest = uri.split("://", 1)
+    bucket, _, key = rest.partition("/")
+    root = f"{'gs' if proto in ('gs', 'gcs') else proto}://{bucket}"
+    if root not in _OBSTORES:
+        _OBSTORES[root] = from_url(root)
+    return _OBSTORES[root], key
+
+
 def zarr_store(path: str, read_only: bool = False):
     """A zarr store for a local directory or bucket prefix."""
     if is_uri(path):
+        if read_only and remote_io() == "obstore":
+            from obstore.store import from_url
+            from zarr.storage import ObjectStore
+
+            return ObjectStore(from_url(path.replace("gcs://", "gs://", 1)), read_only=True)
         from zarr.storage import FsspecStore
 
         return FsspecStore.from_url(path, storage_options=storage_options(path) or None, read_only=read_only)
@@ -127,11 +174,13 @@ def zip_reference_store(uri: str):
     """Read-only zarr store over a remote ``ZIP_STORED`` archive.
 
     Reads the central directory once (one or two ranged GETs at the end of the
-    object) plus every member's 30-byte local header (one concurrent batch),
+    object) plus the ``.zipindex.json`` member written by the compactor (one
+    GET) -- or, for other zips, every member's 30-byte local header,
     then serves each key as a byte range of the zip object through fsspec's
     ReferenceFileSystem, so chunk reads are concurrent ranged GETs instead of
     ``zipfile`` seeks serialised behind a lock.
     """
+    import json
     import struct
     import zipfile
 
@@ -140,15 +189,28 @@ def zip_reference_store(uri: str):
     fs, p = get_fs(uri)
     with fs.open(p, "rb", block_size=1 << 20, cache_type="readahead") as f:
         infos = [i for i in zipfile.ZipFile(f).infolist() if not i.is_dir()]
-    starts = [i.header_offset for i in infos]
-    heads = fs.cat_ranges([p] * len(infos), starts, [s + 30 for s in starts]) if infos else []
-    refs: dict = {}
-    for info, h in zip(infos, heads):
+    by_name = {i.filename: i for i in infos}
+    for info in infos:
         if info.compress_type != zipfile.ZIP_STORED:
             raise ValueError(f"{uri}: member {info.filename} is compressed; expected ZIP_STORED")
-        n_name, n_extra = struct.unpack("<HH", h[26:30])
-        off = info.header_offset + 30 + n_name + n_extra
-        refs[info.filename] = [uri, off, info.file_size] if info.file_size else b""
+    refs: dict = {}
+    ix = by_name.pop(".zipindex.json", None)
+    if ix is not None:
+        # written by bench.zarr_compact: one GET for every member's data offset
+        raw = fs.cat_file(p, start=ix.header_offset, end=ix.header_offset + 30 + 4096 + ix.file_size)
+        n_name, n_extra = struct.unpack("<HH", raw[26:30])
+        o = 30 + n_name + n_extra
+        for name, (off, size) in json.loads(raw[o:o + ix.file_size]).items():
+            if name in by_name:
+                refs[name] = [uri, off, size] if size else b""
+    else:
+        infos = list(by_name.values())
+        starts = [i.header_offset for i in infos]
+        heads = fs.cat_ranges([p] * len(infos), starts, [s + 30 for s in starts]) if infos else []
+        for info, h in zip(infos, heads):
+            n_name, n_extra = struct.unpack("<HH", h[26:30])
+            off = info.header_offset + 30 + n_name + n_extra
+            refs[info.filename] = [uri, off, info.file_size] if info.file_size else b""
     rfs = fsspec.filesystem("reference", fo=refs, remote_protocol=protocol(uri),
                             remote_options={**storage_options(uri), "asynchronous": True, "skip_instance_cache": True},
                             asynchronous=True, skip_instance_cache=True)

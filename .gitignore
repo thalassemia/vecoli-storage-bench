@@ -3,3 +3,4 @@ data/
 __pycache__/
 *.pyc
 results/raw/
+results/cloud/moto-*

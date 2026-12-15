@@ -136,6 +136,9 @@ class ZarrEmitter:
       to a staging store under ``{out}/{experiment}/_staging/`` and
       ``finalize`` compacts the finished cell into the low-file-count layout
       of :mod:`bench.zarr_compact` (zip = one file per cell)
+    - ``compact_sharded`` (True): False compacts to plain chunks of
+      ``compact_chunk_bytes`` (4 MiB) with no zarr sharding -- Icechunk's
+      native layout (more objects, no shard-index round trip)
     - ``staging_dir``: put staging stores here instead (e.g. local SSD when
       the final destination is a bucket)
     """
@@ -171,6 +174,8 @@ class ZarrEmitter:
         self.config_attrs: dict[str, Any] = {}
         self.labels: dict[str, Any] = {}
         self.final_store = config.get("final_store")
+        self.compact_sharded = config.get("compact_sharded", True)
+        self.compact_chunk_bytes = int(config.get("compact_chunk_bytes", 4 << 20))
         self.staging_dir = config.get("staging_dir")
         self.compact_s = 0.0
 
@@ -700,7 +705,8 @@ class ZarrEmitter:
 
             t = _time.perf_counter()
             compact_cell(self.store_path, self.final_path, store=self.final_store, batch_size=self.batch_size,
-                         inner_chunk_bytes=self.inner_chunk_bytes)
+                         inner_chunk_bytes=self.inner_chunk_bytes if self.compact_sharded else self.compact_chunk_bytes,
+                         sharded=self.compact_sharded)
             fsutil.rm(self.store_path)
             if self._tmp_staging:
                 fsutil.rm(self._tmp_staging)

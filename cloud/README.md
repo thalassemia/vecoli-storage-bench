@@ -68,6 +68,14 @@ re-reads datasets kept from an earlier run (`KEEP_DATA=1`). Add `scale` for a
 128-cell read test (server-side copies, ~60 GB per format; costs storage while
 it exists).
 
+For a quick smoke test (~10 min) before the full run:
+
+```bash
+REPS=1 READ_REPS=1 PROBE_MB=64 WRITE_EMITTERS="parquet zarr-compact-zip" \
+  BUILD_ARGS="--variants 1 --seeds 1 --gens 2" RUN_ID=smoke \
+  BUCKET_URI=... VECOLI_OUT=... ./cloud/run_cloud_bench.sh
+```
+
 ## 5. Bring results home
 
 ```bash
@@ -107,8 +115,13 @@ results/cloud/<run_id>/
 - GCS access goes through `gcsfs` (Parquet/DuckDB use DuckDB's fsspec
   registration, as vEcoli does); S3 uses DuckDB `httpfs` with the credential
   chain. Icechunk uses its native GCS/S3 clients.
-- Zip stores are read with HTTP range requests through `fsspec` (4 MiB
-  read-ahead blocks).
+- Remote reads use obstore (Rust `object_store`) by default; the runner also
+  repeats the zarr reads through fsspec (`read_fsspec.jsonl`). Zip cells are
+  read with `bench/zipstore.py::IndexedZipStore`: one suffix-range GET for
+  the tail (central directory, `.zipindex.json`, all `zarr.json`), then one
+  ranged GET per chunk.
+- The moto S3 mock copies the whole object for every range request, so remote
+  zip timings from a mock are meaningless; only real buckets count.
 - The Rust `zarrs` codec pipeline only accelerates local directory stores;
   every bucket store (and local zip / Icechunk) uses zarr-python's default
   pipeline. Results record the pipeline that was *requested*.
